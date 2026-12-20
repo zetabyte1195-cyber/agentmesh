@@ -50,8 +50,8 @@ const Severity = z.enum(['INFO', 'SPEC_CORRECTION', 'SECURITY', 'BUG']);
 export function createMeshMcpServer(principal: Principal, services: MeshServices): McpServer {
   const { board, leases, gate } = services;
   const server = new McpServer({ name: 'agentmesh', version: '0.1.0' });
-  const tool = <S extends z.ZodRawShape>(name: string, description: string, shape: S, fn: (args: z.objectOutputType<S, z.ZodTypeAny>) => unknown) =>
-    server.registerTool(name, { description, inputSchema: shape }, ((args: z.objectOutputType<S, z.ZodTypeAny>) => run(() => fn(args))) as never);
+  const tool = <S extends z.ZodRawShape>(name: string, description: string, shape: S, fn: (args: z.output<z.ZodObject<S>>) => unknown) =>
+    server.registerTool(name, { description, inputSchema: shape }, ((args: z.output<z.ZodObject<S>>) => run(() => fn(args))) as never);
 
   if (services.playbooks) {
     const playbooks = services.playbooks;
@@ -112,7 +112,7 @@ export function createMeshMcpServer(principal: Principal, services: MeshServices
       verdict: z.enum(['PASSED', 'GAP_FOUND', 'REJECTED']),
       diffHash: z.string().regex(/^[0-9a-f]{64}$/),
       testRunSuccess: z.boolean(),
-      checklistResults: z.record(z.union([z.boolean(), z.string(), z.number(), z.null()])).optional(),
+      checklistResults: z.record(z.string(), z.union([z.boolean(), z.string(), z.number(), z.null()])).optional(),
       notes: z.string().min(1).max(20_000),
     },
     (a) => gate.submitAudit(principal, a as Parameters<AuditGate['submitAudit']>[1]),
