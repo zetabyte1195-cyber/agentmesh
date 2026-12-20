@@ -117,8 +117,21 @@ describe('choosing a port', () => {
   afterEach(() => new Promise<void>((done) => (busy ? busy.close(() => done()) : done())));
 
   it('skips ports other projects claim and ports in use', async () => {
-    busy = createServer();
-    const port = await new Promise<number>((done) => busy.listen(0, '127.0.0.1', () => done((busy.address() as { port: number }).port)));
+    // Three ports in a row that this test holds itself: the two after a free one may be in use by anything else on
+    // the machine (on Linux the system hands out ports from this same range), so they are reserved, then let go.
+    const listen = (s: Server, p: number) => new Promise<boolean>((done) => s.once('error', () => done(false)).listen(p, '127.0.0.1', () => done(true)));
+    let port = 0;
+    for (let attempt = 0; attempt < 50 && !port; attempt++) {
+      busy = createServer();
+      await listen(busy, 0);
+      const p = (busy.address() as { port: number }).port;
+      const next = [createServer(), createServer()];
+      const held = [await listen(next[0]!, p + 1), await listen(next[1]!, p + 2)];
+      await Promise.all(next.map((s, i) => (held[i] ? new Promise((done) => s.close(done)) : null)));
+      if (held.every(Boolean)) port = p;
+      else await new Promise((done) => busy.close(done));
+    }
+    expect(port).toBeGreaterThan(0);
     expect(await choosePort([], port, 3)).toBe(port + 1);
     expect(await choosePort([port + 1], port, 3)).toBe(port + 2);
     await expect(choosePort([port + 1, port + 2], port, 3)).rejects.toThrow(/No free port/);
