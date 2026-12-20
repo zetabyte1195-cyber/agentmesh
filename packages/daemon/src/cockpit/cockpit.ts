@@ -14,7 +14,7 @@ import { type SandboxRuntime, lintWrapper } from '../sandbox/index.js';
 import { collectNotices } from '../notify/index.js';
 import { isInside } from '../git/links.js';
 import { collectInventory } from '../inventory/index.js';
-import { ensureDir, FileError, listDir, readText, writeText } from '../files/index.js';
+import { ensureDir, FileError, listDir, MAX_EDIT_BYTES, readText, writeText } from '../files/index.js';
 import { type DaemonServer, HttpError } from '../server/index.js';
 
 export interface CockpitOptions {
@@ -139,7 +139,8 @@ export function registerCockpit(options: CockpitOptions): void {
       if (err instanceof FileError) throw new HttpError(err.status, err.message);
       throw err;
     }
-  });
+    // A file of up to MAX_EDIT_BYTES may be saved; as JSON its text can take about three times as many bytes (escaped characters).
+  }, { maxBodyBytes: 3 * MAX_EDIT_BYTES + 64 * 1024 });
 
   // The agent tools' MCP servers, skills and plugins, read from their own files (read-only, secrets hidden).
   options.server.route('GET', '/api/inventory', 'human', async () => {

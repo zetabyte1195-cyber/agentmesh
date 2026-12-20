@@ -2,8 +2,9 @@
   // Files: browse the project and each task's workspace, and edit the project's files in a code editor.
   // A task's workspace is read-only (an agent works there). Saving never overwrites a file that changed since it
   // was opened (an agent's work may have landed): the page says so and lets the Human choose.
-  import { onDestroy, onMount } from 'svelte';
+  import { onDestroy, onMount, tick } from 'svelte';
   import { ApiError, get, post } from './api';
+  import { setLeaveGuard } from './leave';
   import type { CodeEditor } from './monaco';
 
   interface Root { id: string; label: string; editable: boolean; status?: string }
@@ -32,6 +33,9 @@
   let editor: CodeEditor | null = null;
   let editorReady = $state(false);
   let settingText = false;
+  let opening = 0; // the latest file asked for: an earlier, slower answer is dropped
+  let naming = $state(false);
+  let newName = $state('');
   let themeWatch: MutationObserver | null = null;
 
   const q = (params: Record<string, string>) => new URLSearchParams(params).toString();
@@ -39,19 +43,30 @@
   const editable = $derived(Boolean(file?.editable && currentRoot?.editable));
 
   async function loadFolder(path: string) {
+    const asked = root;
     try {
-      folders[path] = await get<Listing>(`/api/files/list?${q({ root, path })}`);
+      const listing = await get<Listing>(`/api/files/list?${q({ root: asked, path })}`);
+      if (root === asked) folders[path] = listing; // a slow answer about the folder shown before is dropped
     } catch (e) {
-      error = (e as Error).message;
+      if (root === asked) error = (e as Error).message;
     }
   }
 
-  async function chooseRoot(id: string) {
-    if (!(await leaveFile())) return;
+  async function chooseRoot(id: string, select: HTMLSelectElement) {
+    if (id === root) return;
+    if (!leaveFile()) {
+      select.value = root; // stay: the list shows what is still on screen
+      return;
+    }
+    opening++; // a file still being read from the folder shown before is dropped
     root = id;
     folders = {};
     expanded = { '': true };
-    file = null;
+    closeFile();
+    naming = false;
+    newName = '';
+    error = '';
+    message = '';
     await loadFolder('');
   }
 
@@ -61,22 +76,26 @@
   }
 
   /** May the open file be left? Asks first when it has unsaved changes. */
-  async function leaveFile(): Promise<boolean> {
+  function leaveFile(): boolean {
     return !dirty || window.confirm(`${file?.path} has changes that are not saved. Leave it and lose them?`);
   }
 
   async function openFile(path: string) {
     if (file?.path === path) return;
-    if (!(await leaveFile())) return;
+    if (!leaveFile()) return;
     error = '';
     message = '';
     conflict = null;
+    const mine = ++opening;
     try {
-      file = await get<OpenFile>(`/api/files/read?${q({ root, path })}`);
+      const read = await get<OpenFile>(`/api/files/read?${q({ root, path })}`);
+      if (mine !== opening) return;
+      file = read;
       dirty = false;
+      await tick(); // the editor's box is shown only once there is a text file in it
       await showInEditor();
     } catch (e) {
-      error = (e as Error).message;
+      if (mine === opening) error = (e as Error).message;
     }
   }
 
@@ -111,10 +130,12 @@
     message = '';
     try {
       const baseHash = overwrite && conflict ? conflict.currentHash : file.hash;
-      const r = await post<SaveResult>('/api/files/write', { root, path: file.path, content: editor.getValue(), baseHash });
+      const sent = editor.getValue();
+      const r = await post<SaveResult>('/api/files/write', { root, path: file.path, content: sent, baseHash });
       if (r.ok) {
-        file = { ...file, hash: r.hash, content: editor.getValue() };
-        dirty = false;
+        file = { ...file, hash: r.hash, content: sent };
+        // What was typed while saving is not on disk yet.
+        dirty = editor.getValue() !== sent;
         conflict = null;
         message = `Saved ${r.path}. It is an uncommitted change in the project until you commit it.`;
       } else {
@@ -136,15 +157,24 @@
     await openFile(path);
   }
 
+  /** Close the open file, dropping unsaved changes (after a conflict where the file was deleted). */
+  function closeFile() {
+    dirty = false;
+    conflict = null;
+    file = null;
+  }
+
   async function newFile() {
-    const name = window.prompt('New file (a path inside the project, for example src/notes.md):', '');
-    if (!name?.trim()) return;
-    if (!(await leaveFile())) return;
+    const name = newName.trim();
+    if (!name) return;
+    if (!leaveFile()) return;
+    naming = false;
+    newName = '';
     error = '';
     try {
       const r = await post<SaveResult>('/api/files/write', { root: 'project', path: name.trim(), content: '', baseHash: null });
       if (!r.ok) {
-        error = r.message.includes('deleted') ? r.message : `${name.trim()} already exists.`;
+        error = r.message.includes('deleted') ? r.message : `${name} already exists.`;
         return;
       }
       folders = {};
@@ -165,6 +195,7 @@
 
   onMount(async () => {
     window.addEventListener('beforeunload', beforeUnload);
+    setLeaveGuard(leaveFile);
     themeWatch = new MutationObserver(() => editor?.setDark(dark()));
     themeWatch.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
     try {
@@ -175,6 +206,7 @@
     await loadFolder('');
   });
   onDestroy(() => {
+    setLeaveGuard(null);
     window.removeEventListener('beforeunload', beforeUnload);
     themeWatch?.disconnect();
     editor?.dispose();
@@ -220,13 +252,22 @@
     </div>
     <div class="flex items-center gap-2">
       <label class="text-sm" for="files-root">Show</label>
-      <select id="files-root" class="max-w-80 rounded-md border border-stone-300 bg-white px-2 py-1.5 text-sm dark:border-stone-700 dark:bg-stone-900" value={root} onchange={(e) => void chooseRoot((e.currentTarget as HTMLSelectElement).value)}>
+      <select id="files-root" class="max-w-80 rounded-md border border-stone-300 bg-white px-2 py-1.5 text-sm dark:border-stone-700 dark:bg-stone-900" value={root} onchange={(e) => void chooseRoot(e.currentTarget.value, e.currentTarget)}>
         {#each roots as r (r.id)}<option value={r.id}>{r.label}{r.editable ? '' : ' (read-only)'}</option>{/each}
       </select>
-      {#if currentRoot?.editable}<button class={btn} onclick={() => void newFile()}>New file</button>{/if}
+      {#if currentRoot?.editable && !naming}<button class={btn} onclick={() => (naming = true)}>New file</button>{/if}
     </div>
   </div>
 
+  {#if naming && currentRoot?.editable}
+    <form class="mt-3 flex flex-wrap items-center gap-2" onsubmit={(e) => { e.preventDefault(); void newFile(); }}>
+      <label class="text-sm" for="files-new">New file</label>
+      <!-- svelte-ignore a11y_autofocus -->
+      <input id="files-new" class="min-w-72 flex-1 rounded-md border border-stone-300 bg-white px-2 py-1.5 font-mono text-sm dark:border-stone-700 dark:bg-stone-900" placeholder="a path inside the project, for example src/notes.md" spellcheck="false" autocomplete="off" autofocus bind:value={newName} />
+      <button class={btn} type="submit" disabled={!newName.trim()}>Create</button>
+      <button class={btn} type="button" onclick={() => { naming = false; newName = ''; }}>Cancel</button>
+    </form>
+  {/if}
   {#if error}<p class="mt-3 rounded-lg border border-red-500 bg-red-50 p-2 text-sm dark:bg-red-950" role="alert">{error}</p>{/if}
 
   <div class="mt-4 grid min-h-[32rem] grid-cols-1 gap-3 lg:h-[calc(100vh-13rem)] lg:grid-cols-[18rem_1fr]">
@@ -256,8 +297,13 @@
         <div class="border-b border-amber-500 bg-amber-50 p-3 text-sm dark:bg-amber-950" role="alert">
           <p>{conflict.message}</p>
           <div class="mt-2 flex flex-wrap gap-2">
-            <button class={btn} onclick={() => void reloadFromDisk()}>Show the file as it is now (my changes are dropped)</button>
-            {#if conflict.currentHash}<button class={btn} onclick={() => void save(true)}>Save mine over it anyway</button>{/if}
+            {#if conflict.currentHash}
+              <button class={btn} onclick={() => void reloadFromDisk()}>Show the file as it is now (my changes are dropped)</button>
+              <button class={btn} onclick={() => void save(true)}>Save mine over it anyway</button>
+            {:else}
+              <button class={btn} onclick={() => void save(true)}>Save mine (the file is made again)</button>
+              <button class={btn} onclick={closeFile}>Close it (my changes are dropped)</button>
+            {/if}
           </div>
         </div>
       {/if}

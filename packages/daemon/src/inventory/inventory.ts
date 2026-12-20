@@ -7,7 +7,7 @@
 import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import { open } from 'node:fs/promises';
 import { homedir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { join, resolve, sep } from 'node:path';
 import { redactArgs, redactCommand, redactUrl } from './redact.js';
 
 export type ToolId = 'CLAUDE_CODE' | 'ANTIGRAVITY' | 'GEMINI_CLI';
@@ -125,6 +125,25 @@ export function parseJsonLoose(text: string): unknown {
 
 type Json = Record<string, unknown>;
 const isObj = (v: unknown): v is Json => !!v && typeof v === 'object' && !Array.isArray(v);
+/** A JSON file of a plugin or extension, read only up to the same size as a config file; null when missing, too large or not JSON. */
+function readJsonCapped(path: string): unknown {
+  try {
+    if (!existsSync(path) || statSync(path).size > MAX_CONFIG_BYTES) return null;
+    return parseJsonLoose(readFileSync(path, 'utf8'));
+  } catch {
+    return null;
+  }
+}
+
+/** The entries of a folder, or none when it cannot be read (a file where a folder was expected, no permission). */
+function namesIn(dir: string): string[] {
+  try {
+    return statSync(dir).isDirectory() ? readdirSync(dir) : [];
+  } catch {
+    return [];
+  }
+}
+
 const str = (v: unknown): string | undefined => (typeof v === 'string' && v.length > 0 ? v : undefined);
 
 class Reader {
@@ -134,7 +153,9 @@ class Reader {
   display(p: string): string {
     const h = resolve(this.home);
     const abs = resolve(p);
-    const same = process.platform === 'win32' ? abs.toLowerCase().startsWith(h.toLowerCase()) : abs.startsWith(h);
+    // Inside the home folder only at a folder boundary: a folder named like the home folder plus more is not inside it.
+    const [a, b] = process.platform === 'win32' ? [abs.toLowerCase(), h.toLowerCase()] : [abs, h];
+    const same = a === b || a.startsWith(b.endsWith(sep) ? b : b + sep);
     return same ? `~${abs.slice(h.length)}` : abs;
   }
 
@@ -347,7 +368,7 @@ function claudeCode(o: Required<InventoryOptions>, mcp: McpServerInfo[], skills:
   for (const s of settings) {
     if (!s) continue;
     if (isObj(s.enabledPlugins)) for (const [k, v] of Object.entries(s.enabledPlugins)) if (typeof v === 'boolean') enabledPlugins[k] = v;
-    if (s.enableAllProjectMcpServers === true) enableAllProject = true;
+    if (typeof s.enableAllProjectMcpServers === 'boolean') enableAllProject = s.enableAllProjectMcpServers;
   }
 
   const userSource = r.display(claudeJsonPath);
@@ -396,20 +417,14 @@ function claudeCode(o: Required<InventoryOptions>, mcp: McpServerInfo[], skills:
     let nMcp = 0;
     if (installPath && existsSync(installPath)) {
       const manifestPath = join(installPath, '.claude-plugin', 'plugin.json');
-      const manifest = existsSync(manifestPath) ? (() => { try { return parseJsonLoose(readFileSync(manifestPath, 'utf8')); } catch { return null; } })() : null;
+      const manifest = readJsonCapped(manifestPath);
       if (isObj(manifest)) {
         description = str(manifest.description);
         version = str(manifest.version) ?? version;
       }
       const servers: Json = { ...(isObj(manifest) && isObj(manifest.mcpServers) ? manifest.mcpServers : {}) };
       const pluginMcpPath = join(installPath, '.mcp.json');
-      if (existsSync(pluginMcpPath)) {
-        try {
-          Object.assign(servers, mcpMap(parseJsonLoose(readFileSync(pluginMcpPath, 'utf8'))));
-        } catch {
-          // reported as a problem below through the count only
-        }
-      }
+      Object.assign(servers, mcpMap(readJsonCapped(pluginMcpPath)));
       for (const [sName, raw] of Object.entries(servers)) {
         const e = mcpFrom('CLAUDE_CODE', sName, raw, { scope: 'plugin', plugin: name, source: r.display(installPath), enabled: enabled === false ? false : enabled });
         if (e) {
@@ -418,8 +433,8 @@ function claudeCode(o: Required<InventoryOptions>, mcp: McpServerInfo[], skills:
         }
       }
       const skillDir = join(installPath, 'skills');
-      if (existsSync(skillDir)) {
-        for (const sName of readdirSync(skillDir).filter((n) => !n.startsWith('.')).slice(0, MAX_SKILLS_PER_FOLDER)) {
+      {
+        for (const sName of namesIn(skillDir).filter((n) => !n.startsWith('.')).slice(0, MAX_SKILLS_PER_FOLDER)) {
           const dir = join(skillDir, sName);
           skills.queue({ tool: 'CLAUDE_CODE', scope: 'plugin', dir, folderName: sName, display: r.display(dir), plugin: name, pluginId: id });
         }
@@ -468,12 +483,7 @@ function antigravity(o: Required<InventoryOptions>, mcp: McpServerInfo[], skills
     const pluginsDir = join(base, 'builtin', 'plugins');
     for (const p of r.folder(pluginsDir, 'Built-in plugins')) {
       const manifestPath = join(pluginsDir, p, 'plugin.json');
-      let manifest: unknown;
-      try {
-        manifest = existsSync(manifestPath) ? parseJsonLoose(readFileSync(manifestPath, 'utf8')) : null;
-      } catch {
-        manifest = null;
-      }
+      const manifest = readJsonCapped(manifestPath);
       const m = isObj(manifest) ? manifest : {};
       const id = `${p}@builtin`;
       if (plugins.some((x) => x.tool === 'ANTIGRAVITY' && x.id === id)) continue;
@@ -488,6 +498,53 @@ function antigravity(o: Required<InventoryOptions>, mcp: McpServerInfo[], skills
         skills: 0,
         mcpServers: 0,
         note: 'Comes with Antigravity. Whether it is switched on is not recorded in a file AgentMesh can read.',
+      });
+    }
+  }
+  // ~/.gemini/config: where Antigravity keeps the MCP servers, skills and plugins you add yourself.
+  const cfgBase = join(o.home, '.gemini', 'config');
+  if (existsSync(cfgBase)) {
+    const cfgPath = join(cfgBase, 'mcp_config.json');
+    for (const [name, raw] of Object.entries(mcpMap(r.json(cfgPath, 'Your MCP servers')))) {
+      const e = mcpFrom('ANTIGRAVITY', name, raw, { scope: 'user', source: r.display(cfgPath) });
+      if (e) mcp.push(e);
+    }
+    addSkillFolder(r, skills, 'ANTIGRAVITY', 'user', join(cfgBase, 'skills'), 'Your skills');
+    const state = r.json(join(cfgBase, 'config.json'), 'Your plugins (on or off)');
+    const states = isObj(state) && isObj(state.plugins) ? state.plugins : {};
+    const pluginsDir = join(cfgBase, 'plugins');
+    for (const p of r.folder(pluginsDir, 'Your plugins')) {
+      const m = readJsonCapped(join(pluginsDir, p, 'plugin.json'));
+      const man = isObj(m) ? m : {};
+      const st = isObj(states[p]) ? (states[p] as Json) : {};
+      const description = str(man.description);
+      const version = str(man.version);
+      const skillDir = join(pluginsDir, p, 'skills');
+      const enabled = typeof st.enabled === 'boolean' ? st.enabled : null;
+      let nMcp = 0;
+      for (const [sName, raw] of Object.entries(mcpMap(readJsonCapped(join(pluginsDir, p, 'mcp_config.json'))))) {
+        const e = mcpFrom('ANTIGRAVITY', sName, raw, { scope: 'plugin', plugin: p, source: r.display(join(pluginsDir, p)), enabled: enabled === false ? false : enabled });
+        if (e) {
+          mcp.push(e);
+          nMcp++;
+        }
+      }
+      const skillNames = namesIn(skillDir).filter((n) => !n.startsWith('.')).slice(0, MAX_SKILLS_PER_FOLDER);
+      for (const sName of skillNames) {
+        const dir = join(skillDir, sName);
+        skills.queue({ tool: 'ANTIGRAVITY', scope: 'plugin', dir, folderName: sName, display: r.display(dir), plugin: p, pluginId: `${p}@installed` });
+      }
+      plugins.push({
+        tool: 'ANTIGRAVITY',
+        id: `${p}@installed`,
+        name: str(man.displayName) ?? str(man.name) ?? p,
+        ...(description ? { description: description.slice(0, MAX_DESCRIPTION) } : {}),
+        ...(version ? { version } : {}),
+        enabled,
+        source: r.display(join(pluginsDir, p)),
+        skills: 0, // counted once the skills are read
+        mcpServers: nMcp,
+        ...(enabled !== null ? {} : { note: "Antigravity's settings do not say whether it is switched on." }),
       });
     }
   }
@@ -519,13 +576,8 @@ function geminiCli(o: Required<InventoryOptions>, mcp: McpServerInfo[], plugins:
   if (existsSync(extDir)) {
     for (const ext of r.folder(extDir, 'Extensions')) {
       const manifestPath = join(extDir, ext, 'gemini-extension.json');
-      let m: Json = {};
-      try {
-        const parsed = parseJsonLoose(readFileSync(manifestPath, 'utf8'));
-        if (isObj(parsed)) m = parsed;
-      } catch {
-        // no manifest
-      }
+      const parsed = readJsonCapped(manifestPath);
+      const m: Json = isObj(parsed) ? parsed : {};
       let nMcp = 0;
       for (const [name, raw] of Object.entries(mcpMap(m.mcpServers))) {
         const e = mcpFrom('GEMINI_CLI', name, raw, { scope: 'plugin', plugin: ext, source: r.display(join(extDir, ext)) });

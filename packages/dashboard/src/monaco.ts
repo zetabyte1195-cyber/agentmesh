@@ -29,7 +29,10 @@ export function loadMonaco(): Promise<MonacoApi> {
     const [api, worker] = await Promise.all([import('monaco-esm/editor/editor.api.js'), import('monaco-esm/editor/editor.worker.js?worker'), import('./monaco-features')]);
     (self as unknown as { MonacoEnvironment: unknown }).MonacoEnvironment = { getWorker: () => new (worker.default as new () => Worker)() };
     return api as unknown as MonacoApi;
-  })();
+  })().catch((err: unknown) => {
+    loading = null; // a failed download (a chunk that did not load) is tried again next time
+    throw err;
+  });
   return loading;
 }
 

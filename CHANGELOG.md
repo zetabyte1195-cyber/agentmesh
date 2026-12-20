@@ -2,6 +2,19 @@
 
 What changed in each release, newest first. AgentMesh is young: until 1.0, any release may change how things look or are named, and the notes below say when something you rely on moved.
 
+## 0.3.1 (2026-12-20)
+
+### Fixed
+
+- **Files: saving a large file.** A file over 64 KB could not be saved (the request was refused as too large); now any file the page opens can be saved.
+- **Files: no more lost edits.** Leaving the page, or opening another file, with unsaved changes now asks first. Typing while a save is on its way is kept as unsaved. When the file was deleted while you edited it, you can save yours (the file is made again) or close it. If you click two files quickly, the last one opens. Switching "Show" to another workspace asks first too, and starts clean. "New file" is now a form on the page (the desktop app has no browser prompt, so the button did nothing there).
+- **Files: saving into git's or AgentMesh's own folders through a link** (a folder link inside the project that leads into `.git` or `.agentmesh`) is refused.
+- **Tools: hidden secrets.** Keys are now also hidden in header arguments (`--header "Authorization: Bearer …"`), after a secret flag inside a whole command line, inside longer text, and in a URL's `#` part. A malformed `%` in a URL no longer stops the page.
+- **Tools: Antigravity.** The MCP servers, skills and plugins you add yourself (in `~/.gemini/config`) are now listed, with each plugin on or off. A project setting that switches the project's MCP servers off is honoured. A folder that cannot be read, or a plugin file that is too large, no longer stops the page.
+- **The CLI checks who answers before sending its key:** a command that talks to AgentMesh first asks it to prove it is the AgentMesh this project started, so a program that took over its port never receives the key.
+- **Desktop app:** opening the same project twice quickly opens one window; a window whose page could not load is closed instead of left hidden; closing asks only once; when the sign-in runs out, the window signs in again by itself; the start window has the same short list of permissions as a project window.
+- **Small things:** the model list on Home can be asked again after an error; the code editor can load again after a failed load; finding `node` and `git` on Windows works whatever the case of the PATH variable; the desktop installer installs exactly the versions the repository was tested with.
+
 ## 0.3.0 (2026-12-20)
 
 ### Added

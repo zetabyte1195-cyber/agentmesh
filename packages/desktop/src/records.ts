@@ -2,7 +2,7 @@
 // (packages/daemon/src/start/runtime.ts); the app reads it directly so its main process never loads the
 // daemon's native SQLite module. The key must match the daemon's exactly: a test checks both agree.
 import { createHash, createHmac } from 'node:crypto';
-import { existsSync, readFileSync, readdirSync } from 'node:fs';
+import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { delimiter, isAbsolute, join, resolve } from 'node:path';
 
@@ -82,13 +82,15 @@ export function helloProof(token: string, nonce: string): string {
  * depends on the folder a command runs in (a relative entry such as "." would mean the project's folder).
  */
 export function findOnPath(name: string, env: NodeJS.ProcessEnv = process.env, platform: NodeJS.Platform = process.platform): string | null {
-  const dirs = (env.PATH ?? env.Path ?? '').split(delimiter).filter((d) => d && isAbsolute(d));
+  // Windows names its variables in any case (PATH, Path, path); elsewhere it is PATH.
+  const key = platform === 'win32' ? Object.keys(env).find((k) => k.toUpperCase() === 'PATH') : 'PATH';
+  const dirs = ((key && env[key]) || '').split(delimiter).filter((d) => d && isAbsolute(d));
   const exts = platform === 'win32' ? ['.exe', '.com'] : [''];
   for (const dir of dirs) {
     for (const ext of exts) {
       const file = join(dir, `${name}${ext}`);
       try {
-        if (existsSync(file)) return file;
+        if (statSync(file).isFile()) return file; // a folder named node.exe is not the program
       } catch {
         // unreadable entry: skip
       }

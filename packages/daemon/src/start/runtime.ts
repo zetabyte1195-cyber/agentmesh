@@ -5,7 +5,7 @@
 // it), readable only by the user on macOS/Linux. The command line then calls the daemon's existing
 // Human-only routes with that token as a Bearer credential, so every rule and timeline entry is the same
 // as for a click in the cockpit. The token is revoked and the file removed when the daemon stops.
-import { createHash, createHmac } from 'node:crypto';
+import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -75,8 +75,9 @@ export function isAlive(pid: number): boolean {
   try {
     process.kill(pid, 0);
     return true;
-  } catch (err) {
-    return (err as NodeJS.ErrnoException).code === 'EPERM';
+  } catch {
+    // EPERM: a process with this id exists but belongs to someone else, so it is not the daemon this user started (the id was reused).
+    return false;
   }
 }
 
@@ -88,9 +89,33 @@ export class NotRunningError extends Error {
 }
 
 /** Call a Human route of the daemon running for this project. Throws NotRunningError if there is none. */
+/**
+ * Is the program on this port the daemon that wrote the record? It must answer a fresh challenge with the record's token
+ * (GET /api/hello), so the token is never sent to another program that took the port after the daemon ended.
+ */
+export async function verifyDaemon(port: number, token: string): Promise<'ok' | 'impostor' | 'old'> {
+  const nonce = randomBytes(16).toString('hex');
+  let res: Response;
+  try {
+    res = await fetch(`http://127.0.0.1:${port}/api/hello?nonce=${nonce}`, { signal: AbortSignal.timeout(10_000) });
+  } catch {
+    return 'impostor';
+  }
+  if (res.status === 404) return 'old';
+  const data = (await res.json().catch(() => ({}))) as { agentmesh?: boolean; proof?: unknown };
+  const want = Buffer.from(helloProof(token, nonce));
+  const got = Buffer.from(typeof data.proof === 'string' ? data.proof : '');
+  return res.ok && data.agentmesh === true && got.length === want.length && timingSafeEqual(got, want) ? 'ok' : 'impostor';
+}
+
 export async function callDaemon<T = unknown>(root: string, method: 'GET' | 'POST', path: string, body?: unknown, dir = runtimeDir()): Promise<T> {
   const rec = readDaemonRecord(root, dir);
   if (!rec || !isAlive(rec.pid)) throw new NotRunningError(root);
+  const who = await verifyDaemon(rec.port, rec.token);
+  if (who === 'old') {
+    throw new Error(`The AgentMesh running here (process ${rec.pid}, port ${rec.port}) is older than this command and cannot prove who it is, so its key was not sent. Stop it where it was started (or end process ${rec.pid}), then start it again.`);
+  }
+  if (who === 'impostor') throw new NotRunningError(root);
   let res: Response;
   try {
     res = await fetch(`http://127.0.0.1:${rec.port}${path}`, {

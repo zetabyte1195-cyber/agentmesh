@@ -6,7 +6,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { cmdDispatch, cmdLogin, cmdStatus, cmdStop, cmdSupervise } from './runtime-commands.js';
 import { cmdDoctor, cmdInit, cmdStart } from './setup.js';
 
-export const VERSION = '0.3.0';
+export const VERSION = '0.3.1';
 /** This program's own file (the bundle, once packed): background mode starts it again as a supervisor. */
 const ENTRY = fileURLToPath(import.meta.url);
 

@@ -4,7 +4,7 @@ import { createHash } from 'node:crypto';
 import { mkdirSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { app, BrowserWindow, dialog, ipcMain, Menu, type IpcMainInvokeEvent, type Session, type WebContents, shell } from 'electron';
+import { app, BrowserWindow, dialog, ipcMain, Menu, type IpcMainInvokeEvent, type Session, session, type WebContents, shell } from 'electron';
 import { ensureDaemon, loginLink, resolveRuntime, setupProject, stopDaemon } from './daemon.js';
 import { isCockpitUrl, isSafeExternal } from './guard.js';
 import { type FolderInfo, choosePort, configPort, inspectFolder, RecentProjects } from './projects.js';
@@ -27,7 +27,14 @@ interface ProjectWindow {
   port: number;
   /** Set once the Human chose what happens to AgentMesh, so the next close goes through. */
   closing: boolean;
+  /** The close question is showing: a second close waits for it. */
+  asking?: boolean;
+  /** When the window last signed in again by itself (after its daemon restarted). */
+  reSignedAt?: number;
 }
+
+/** Projects being opened now, so that two requests for one project make one window. */
+const opening = new Map<string, Promise<void>>();
 
 let startWin: BrowserWindow | null = null;
 const projects = new Map<string, ProjectWindow>();
@@ -94,7 +101,23 @@ function showStart(): BrowserWindow {
   return win;
 }
 
-async function openProject(root: string, name: string): Promise<void> {
+function openProject(root: string, name: string): Promise<void> {
+  const key = keyOf(root);
+  const already = opening.get(key);
+  if (already) return already.then(() => focusProject(key));
+  const p = openProjectNow(root, name).finally(() => opening.delete(key));
+  opening.set(key, p);
+  return p;
+}
+
+function focusProject(key: string): void {
+  const p = projects.get(key);
+  if (!p || p.win.isDestroyed()) return;
+  if (p.win.isMinimized()) p.win.restore();
+  p.win.focus();
+}
+
+async function openProjectNow(root: string, name: string): Promise<void> {
   const existing = projects.get(keyOf(root));
   if (existing && !existing.win.isDestroyed()) {
     if (existing.win.isMinimized()) existing.win.restore();
@@ -130,17 +153,51 @@ async function openProject(root: string, name: string): Promise<void> {
   win.on('close', (event) => {
     if (entry.closing || SMOKE_DIR) return;
     event.preventDefault();
-    void askOnClose(entry);
+    if (!entry.asking) void askOnClose(entry);
+  });
+  // The daemon restarted (its supervisor brought it back, or it was stopped and started): its sessions ended with it, so
+  // the cockpit is told "not signed in". Sign in again with a fresh one-time link, at most once in 30 seconds.
+  win.webContents.session.webRequest.onCompleted({ urls: ['http://127.0.0.1:*/api/*'] }, (details) => {
+    if (details.statusCode === 401 && !entry.closing && Date.now() - (entry.reSignedAt ?? 0) > 30_000) void signInAgain(entry);
   });
   win.on('closed', () => {
     projects.delete(keyOf(root));
     if (projects.size === 0 && !quitting) showStart();
   });
-  await win.loadURL(link);
+  try {
+    await win.loadURL(link);
+  } catch (err) {
+    // Never leave a hidden window behind: the next attempt would only focus it.
+    entry.closing = true;
+    projects.delete(keyOf(root));
+    if (!win.isDestroyed()) win.destroy();
+    throw err;
+  }
   if (startWin && !startWin.isDestroyed()) startWin.hide();
 }
 
+async function signInAgain(p: ProjectWindow): Promise<void> {
+  p.reSignedAt = Date.now();
+  try {
+    const { record } = await ensureDaemon(p.root, runtime);
+    p.port = record.port;
+    const link = await loginLink(record);
+    if (!p.win.isDestroyed()) await p.win.loadURL(link);
+  } catch {
+    // The page keeps saying it is not signed in; closing and opening the project again tries again.
+  }
+}
+
 async function askOnClose(p: ProjectWindow): Promise<void> {
+  p.asking = true;
+  try {
+    await askOnCloseNow(p);
+  } finally {
+    p.asking = false;
+  }
+}
+
+async function askOnCloseNow(p: ProjectWindow): Promise<void> {
   const { response } = await dialog.showMessageBox(p.win, {
     type: 'question',
     title: 'Close project',
@@ -389,6 +446,7 @@ if (!app.requestSingleInstanceLock()) {
   });
   void app.whenReady().then(() => {
     recent = new RecentProjects(join(app.getPath('userData'), 'recent-projects.json'));
+    limitPermissions(session.defaultSession); // the start window's session: the same short list as a project's
     registerIpc();
     buildMenu();
     if (SMOKE_DIR) return smoke(SMOKE_DIR);

@@ -133,6 +133,54 @@ describe('tools inventory', () => {
     expect(src).toMatchObject({ found: true, problem: expect.stringMatching(/Could not read/) });
   });
 
+  it("reads Antigravity's own config folder: your servers, skills, and plugins with their state", async () => {
+    const cfg = join(home, '.gemini', 'config');
+    put(join(cfg, 'mcp_config.json'), { mcpServers: { mine: { command: 'mine-mcp', args: ['--token', SECRETS[2]] } } });
+    skill(join(cfg, 'skills'), 'cfg-skill', 'From the config folder');
+    put(join(cfg, 'config.json'), { plugins: { onPlugin: { enabled: true }, offPlugin: { enabled: false }, quietPlugin: {} } });
+    put(join(cfg, 'plugins', 'onPlugin', 'plugin.json'), { name: 'onPlugin', displayName: 'On Plugin', version: '2.0.0', description: 'Is on' });
+    put(join(cfg, 'plugins', 'onPlugin', 'mcp_config.json'), { mcpServers: { pluginServer: { command: 'p', args: ['--api-key', SECRETS[1]] } } });
+    skill(join(cfg, 'plugins', 'onPlugin', 'skills'), 'p-skill-1', 'one');
+    skill(join(cfg, 'plugins', 'onPlugin', 'skills'), 'p-skill-2', 'two');
+    put(join(cfg, 'plugins', 'offPlugin', 'plugin.json'), { name: 'offPlugin' });
+    put(join(cfg, 'plugins', 'offPlugin', 'skills'), 'a file where a folder was expected');
+    put(join(cfg, 'plugins', 'quietPlugin', 'plugin.json'), 'x'.repeat(2 * 1024 * 1024)); // too large to read: the folder name stands in
+    const inv = await collectInventory({ root, home });
+    const text = JSON.stringify(inv);
+    for (const s of SECRETS) expect(text).not.toContain(s);
+    const ag = (id: string) => inv.plugins.find((p) => p.tool === 'ANTIGRAVITY' && p.id === id);
+    expect(ag('onPlugin@installed')).toMatchObject({ name: 'On Plugin', version: '2.0.0', enabled: true, skills: 2, mcpServers: 1 });
+    expect(ag('offPlugin@installed')).toMatchObject({ name: 'offPlugin', enabled: false, skills: 0 });
+    expect(ag('quietPlugin@installed')).toMatchObject({ name: 'quietPlugin', enabled: null, note: expect.any(String) });
+    expect(inv.mcpServers.find((m) => m.tool === 'ANTIGRAVITY' && m.name === 'mine')).toMatchObject({ scope: 'user' });
+    expect(inv.mcpServers.find((m) => m.name === 'pluginServer')).toMatchObject({ scope: 'plugin', plugin: 'onPlugin' });
+    expect(inv.skills.find((s) => s.name === 'cfg-skill')).toMatchObject({ tool: 'ANTIGRAVITY', scope: 'user' });
+    expect(inv.skills.filter((s) => s.plugin === 'onPlugin').map((s) => s.name)).toEqual(['p-skill-1', 'p-skill-2']);
+  });
+
+  it('honours a project setting that switches the project servers off, after one that switched them on', async () => {
+    put(join(home, '.claude', 'settings.json'), { enableAllProjectMcpServers: true, enabledPlugins: { 'helper@mkt': true } });
+    put(join(root, '.claude', 'settings.local.json'), { enableAllProjectMcpServers: false });
+    const inv = await collectInventory({ root, home });
+    const unknown = inv.mcpServers.find((m) => m.tool === 'CLAUDE_CODE' && m.name === 'unknown')!;
+    expect(unknown.enabled).not.toBe(true);
+  });
+
+  it('shows a path as inside the home folder only at a folder boundary', async () => {
+    const sibling = `${home}2`;
+    try {
+      put(join(sibling, '.claude-plugin', 'plugin.json'), { name: 'helper' });
+      put(join(home, '.claude', 'plugins', 'installed_plugins.json'), { version: 2, plugins: { 'helper@mkt': [{ scope: 'user', installPath: sibling, version: '1.0.0' }] } });
+      const inv = await collectInventory({ root, home });
+      const helper = inv.plugins.find((p) => p.id === 'helper@mkt')!;
+      expect(helper.source).toBe(sibling);
+      const src = inv.tools.find((t) => t.id === 'CLAUDE_CODE')!.sources.find((s) => s.path.endsWith('.claude.json'))!;
+      expect(src.path.startsWith('~')).toBe(true);
+    } finally {
+      rmSync(sibling, { recursive: true, force: true });
+    }
+  });
+
   it('works on a machine with none of the tools', async () => {
     const empty = mkdtempSync(join(tmpdir(), 'am-inv-empty-'));
     try {
@@ -157,11 +205,38 @@ describe('hiding secrets', () => {
     expect(redactUrl('http://127.0.0.1:8934/mcp')).toBe('http://127.0.0.1:8934/mcp');
   });
 
+  it('hides secrets in header arguments, inside longer text, after a flag in a command line, and in URL fragments', () => {
+    const anthropic = 'sk-ant-api03-' + 'AAAAAAAAAAAAAAAAAAAAAAAAAAAA';
+    const github = 'ghp_' + 'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789';
+    // An MCP proxy given its headers as arguments.
+    expect(redactArgs(['--header', `Authorization: Bearer ${anthropic}`, '-H', `X-API-Key: ${github}`, '-H', 'Content-Type: application/json'])).toEqual([
+      '--header', `Authorization: ${HIDDEN}`, '-H', `X-API-Key: ${HIDDEN}`, '-H', 'Content-Type: application/json',
+    ]);
+    expect(redactArgs(['--header', `X-Custom: prefix-${github}`, `see:${github}`]).join(' ')).not.toContain(github.slice(4));
+    expect(redactArgs(['Bearer', 'short'])).toEqual(['Bearer', HIDDEN]);
+    // A command line keeps the flag context and the word after Bearer.
+    expect(redactCommand('tool --api-key abc123 --verbose')).toBe(`tool --api-key ${HIDDEN} --verbose`);
+    expect(redactCommand('curl -H "Authorization: Bearer tok" x')).not.toContain('tok"');
+    // URLs: a stray % does not fail the page; fragments are checked like a query.
+    expect(redactUrl('https://example.com/a%zz/b?q=1%')).toBe('https://example.com/a%zz/b?q=1%');
+    expect(redactUrl('https://example.com/cb#access_token=abc&state=ok')).toBe(`https://example.com/cb#access_token=${HIDDEN}&state=ok`);
+    expect(redactUrl(`https://example.com/mcp?client=x&k=${github}`)).toBe(`https://example.com/mcp?client=x&k=${HIDDEN}`);
+    expect(redactUrl('https://mcp.context7.com/mcp?client=claude-code-plugin')).toBe('https://mcp.context7.com/mcp?client=claude-code-plugin');
+  });
+
   it('does not hide ordinary paths, packages and names', () => {
     for (const ok of ['@supabase/mcp-server-supabase@latest', 'E:\\Tools\\server\\index.js', 'firebase-tools@latest', 'edaxqmiksnxdqlqkdicp', '--dir', 'https://mcp.context7.com/mcp']) {
       expect(looksSecret(ok)).toBe(false);
     }
     for (const bad of SECRETS.filter((s) => /^(sbp_|sk-|ghp_|Qx7)/.test(s))) expect(looksSecret(bad)).toBe(true);
+  });
+
+  it('leaves Windows paths and host:port arguments exactly as written', () => {
+    const args = ['E:\\Tools\\server\\index.js', 'C:/tools/x.js', '--bind', 'localhost:8934', '127.0.0.1:8080', 'Accept:application/json'];
+    expect(redactArgs(args)).toEqual(args);
+    expect(redactCommand('node E:\\Tools\\server\\index.js --bind localhost:8934')).toBe('node E:\\Tools\\server\\index.js --bind localhost:8934');
+    // A header value that is hidden is still hidden.
+    expect(redactArgs(['-H', 'Authorization:Bearer abc'])).toEqual(['-H', `Authorization: ${HIDDEN}`]);
   });
 
   it('reads loose JSON and skill front matter', () => {

@@ -8,7 +8,7 @@
 //
 // The staged AgentMesh is started once before packaging, so a broken bundle never becomes an installer.
 import { execFileSync, spawnSync } from 'node:child_process';
-import { cpSync, existsSync, readdirSync, readFileSync, rmSync } from 'node:fs';
+import { cpSync, existsSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import builder from 'electron-builder';
@@ -26,6 +26,31 @@ const stage = join(desktop, 'build', 'agentmesh');
 rmSync(join(desktop, 'build'), { recursive: true, force: true });
 rmSync(join(desktop, 'release'), { recursive: true, force: true });
 cpSync(packed, stage, { recursive: true });
+// Install exactly what the repository's lockfile was tested with, not whatever a "^" range allows today:
+// each dependency at its locked version, and their own dependencies pinned through overrides.
+{
+  const lock = JSON.parse(readFileSync(join(root, 'package-lock.json'), 'utf8')).packages;
+  const pkgPath = join(stage, 'package.json');
+  const pkg = JSON.parse(readFileSync(pkgPath, 'utf8'));
+  const locked = (name) => {
+    const v = lock[`node_modules/${name}`]?.version;
+    if (!v) throw new Error(`${name} is not in package-lock.json; run npm install at the repository root`);
+    return v;
+  };
+  const overrides = {};
+  const walk = (name) => {
+    for (const dep of Object.keys({ ...lock[`node_modules/${name}`]?.dependencies, ...lock[`node_modules/${name}`]?.optionalDependencies })) {
+      if (overrides[dep] || pkg.dependencies[dep]) continue;
+      overrides[dep] = locked(dep);
+      walk(dep);
+    }
+  };
+  for (const name of Object.keys(pkg.dependencies ?? {})) pkg.dependencies[name] = locked(name);
+  for (const name of Object.keys(pkg.dependencies ?? {})) walk(name);
+  pkg.overrides = overrides;
+  writeFileSync(pkgPath, JSON.stringify(pkg, null, 2));
+  console.log('Pinned:', pkg.dependencies, overrides);
+}
 // One fixed command string: npm is a .cmd shim on Windows, which only runs through a shell.
 const install = spawnSync('npm install --omit=dev --no-package-lock --no-audit --no-fund', { cwd: stage, stdio: 'inherit', shell: true });
 if (install.status !== 0) throw new Error('npm install in the staged AgentMesh failed');

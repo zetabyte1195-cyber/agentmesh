@@ -1,4 +1,5 @@
 import { execFileSync } from 'node:child_process';
+import { createServer } from 'node:http';
 import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -126,6 +127,27 @@ describe('command line ↔ running daemon', () => {
     for (const bad of ['', 'xyz', 'AB'.repeat(16), 'ab'.repeat(8), 'ab'.repeat(65)]) {
       expect((await fetch(`http://127.0.0.1:${port}/api/hello?nonce=${bad}`)).status).toBe(400);
     }
+  });
+
+  it('never sends the token to another program on the port (one that cannot answer the challenge, or an older daemon)', async () => {
+    const root = await projectRoot(repo);
+    const seen: string[] = [];
+    for (const helloStatus of [200, 404]) {
+      const impostor = createServer((req, res) => {
+        seen.push(String(req.headers.authorization ?? ''));
+        res.writeHead(req.url?.startsWith('/api/hello') ? helloStatus : 200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify(req.url?.startsWith('/api/hello') ? { agentmesh: true, proof: 'made-up' } : { stolen: true }));
+      });
+      await new Promise<void>((r) => impostor.listen(0, '127.0.0.1', () => r()));
+      const port = (impostor.address() as { port: number }).port;
+      // The record's process is alive (this one), and the port is someone else's.
+      writeDaemonRecord({ root, port, pid: process.pid, token: 'the-real-token', startedAt: new Date().toISOString() }, home);
+      const call = callDaemon(root, 'GET', '/api/state', undefined, home);
+      if (helloStatus === 200) await expect(call).rejects.toBeInstanceOf(NotRunningError);
+      else await expect(call).rejects.toThrow(/older than this command .*key was not sent/);
+      await new Promise<void>((r) => impostor.close(() => r()));
+    }
+    expect(seen.filter((h) => h.includes('the-real-token'))).toEqual([]);
   });
 
   it('revokes the token a crashed daemon left in its record', async () => {

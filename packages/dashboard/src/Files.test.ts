@@ -1,6 +1,7 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/svelte';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import Files from './Files.svelte';
+import { mayLeave } from './leave';
 import type { CodeEditor } from './monaco';
 
 // A stand-in for the code editor: a textarea, so the page's logic is tested without loading Monaco.
@@ -146,9 +147,118 @@ describe('Files page', () => {
     confirm.mockRestore();
   });
 
+  it('switching what is shown asks first; staying keeps the list on the folder still shown, leaving forgets the old file', async () => {
+    const { makeEditor, made } = fakeEditor();
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false);
+    render(Files, { makeEditor, dark: () => false });
+    await fireEvent.click(await screen.findByRole('button', { name: /README\.md/ }));
+    await waitFor(() => expect(made.editor?.area.value).toBe('text of README.md'));
+    await fireEvent.input(made.editor!.area, { target: { value: 'draft' } });
+    await fireEvent.click(screen.getByRole('button', { name: 'New file' }));
+    const show = screen.getByLabelText('Show') as HTMLSelectElement;
+    await fireEvent.change(show, { target: { value: 'task:t1' } });
+    expect(confirm).toHaveBeenCalledOnce();
+    expect(show.value).toBe('project'); // stayed: the list says so
+    expect(made.editor?.area.value).toBe('draft');
+    confirm.mockReturnValue(true);
+    await fireEvent.change(show, { target: { value: 'task:t1' } });
+    expect(confirm).toHaveBeenCalledTimes(2);
+    await waitFor(() => expect(calls.some((c) => c.path.includes('root=task%3At1'))).toBe(true));
+    expect(screen.queryByLabelText('New file')).toBeNull(); // no form on a read-only workspace
+    // The dropped changes are forgotten: opening a file and going back asks nothing more.
+    await fireEvent.click(await screen.findByRole('button', { name: /README\.md/ }));
+    await waitFor(() => expect(made.editor?.area.value).toBe('text of README.md'));
+    await fireEvent.change(show, { target: { value: 'project' } });
+    expect(confirm).toHaveBeenCalledTimes(2);
+    confirm.mockRestore();
+  });
+
   it('says so when the editor cannot load', async () => {
     render(Files, { makeEditor: vi.fn().mockRejectedValue(new Error('chunk missing')), dark: () => false });
     await fireEvent.click(await screen.findByRole('button', { name: /README\.md/ }));
     expect((await screen.findByRole('alert')).textContent).toMatch(/code editor could not be loaded: chunk missing/);
+  });
+
+  it('makes a new file from a name typed on the page (no browser prompt, which the desktop app does not have)', async () => {
+    const { makeEditor, made } = fakeEditor();
+    const prompt = vi.spyOn(window, 'prompt');
+    routes['/api/files/write'] = (_u, b) => ({ ok: true, path: b?.path, hash: 'h3', created: true });
+    render(Files, { makeEditor, dark: () => false });
+    await fireEvent.click(await screen.findByRole('button', { name: 'New file' }));
+    await fireEvent.input(screen.getByLabelText('New file'), { target: { value: ' docs/notes.md ' } });
+    await fireEvent.click(screen.getByRole('button', { name: 'Create' }));
+    await waitFor(() => expect(made.editor?.area.value).toBe('text of docs/notes.md'));
+    expect(calls.find((c) => c.path === '/api/files/write')?.body).toEqual({ root: 'project', path: 'docs/notes.md', content: '', baseHash: null });
+    expect(prompt).not.toHaveBeenCalled();
+    prompt.mockRestore();
+  });
+
+  it('keeps what was typed during a save marked as not saved', async () => {
+    const { makeEditor, made } = fakeEditor();
+    let finish = () => {};
+    routes['/api/files/write'] = (_u, b) => ({ ok: true, path: b?.path, hash: 'h2', created: false });
+    const realFetch = globalThis.fetch as unknown as (i: string, init?: RequestInit) => Promise<Response>;
+    vi.stubGlobal('fetch', vi.fn(async (input: string, init?: RequestInit) => {
+      if (String(input).startsWith('/api/files/write')) await new Promise<void>((r) => (finish = r));
+      return realFetch(input, init);
+    }));
+    render(Files, { makeEditor, dark: () => false });
+    await fireEvent.click(await screen.findByRole('button', { name: /README\.md/ }));
+    await waitFor(() => expect(made.editor?.area.value).toBe('text of README.md'));
+    await fireEvent.input(made.editor!.area, { target: { value: 'first' } });
+    made.editor!.save();
+    await fireEvent.input(made.editor!.area, { target: { value: 'first and more' } });
+    finish();
+    expect(await screen.findByRole('status')).toBeTruthy();
+    expect(calls.find((c) => c.path === '/api/files/write')?.body?.content).toBe('first');
+    expect(screen.getByText('Not saved')).toBeTruthy();
+  });
+
+  it('after the file was deleted meanwhile, offers to make it again or to close it', async () => {
+    const { makeEditor, made } = fakeEditor();
+    routes['/api/files/write'] = (_u, b) => (b?.baseHash === null ? { ok: true, path: 'README.md', hash: 'h5', created: true } : { ok: false, conflict: true, message: 'This file was deleted since you opened it.', currentHash: null });
+    render(Files, { makeEditor, dark: () => false });
+    await fireEvent.click(await screen.findByRole('button', { name: /README\.md/ }));
+    await waitFor(() => expect(made.editor?.area.value).toBe('text of README.md'));
+    await fireEvent.input(made.editor!.area, { target: { value: 'keep me' } });
+    await fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    expect((await screen.findByRole('alert')).textContent).toMatch(/deleted/);
+    expect(screen.getByRole('button', { name: /Close it/ })).toBeTruthy();
+    await fireEvent.click(screen.getByRole('button', { name: /Save mine \(the file is made again\)/ }));
+    expect(await screen.findByRole('status')).toBeTruthy();
+    expect(calls.filter((c) => c.path === '/api/files/write').map((c) => c.body?.baseHash)).toEqual(['h1', null]);
+  });
+
+  it('shows the file clicked last, even when an earlier one answers later', async () => {
+    const { makeEditor, made } = fakeEditor();
+    const realFetch = globalThis.fetch as unknown as (i: string, init?: RequestInit) => Promise<Response>;
+    let slow = () => {};
+    vi.stubGlobal('fetch', vi.fn(async (input: string, init?: RequestInit) => {
+      if (String(input).includes('path=README.md')) await new Promise<void>((r) => (slow = r));
+      return realFetch(input, init);
+    }));
+    render(Files, { makeEditor, dark: () => false });
+    await fireEvent.click(await screen.findByRole('button', { name: 'src' }));
+    await fireEvent.click(await screen.findByRole('button', { name: /README\.md/ }));
+    await fireEvent.click(await screen.findByRole('button', { name: /a\.ts/ }));
+    await waitFor(() => expect(made.editor?.area.value).toBe('text of src/a.ts'));
+    slow();
+    await new Promise((r) => setTimeout(r, 20));
+    expect(made.editor?.area.value).toBe('text of src/a.ts');
+  });
+
+  it('asks before the cockpit goes to another page with unsaved changes', async () => {
+    const { makeEditor, made } = fakeEditor();
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false);
+    const { unmount } = render(Files, { makeEditor, dark: () => false });
+    expect(mayLeave()).toBe(true);
+    await fireEvent.click(await screen.findByRole('button', { name: /README\.md/ }));
+    await waitFor(() => expect(made.editor?.area.value).toBe('text of README.md'));
+    await fireEvent.input(made.editor!.area, { target: { value: 'draft' } });
+    expect(mayLeave()).toBe(false);
+    expect(confirm).toHaveBeenCalledOnce();
+    unmount();
+    expect(mayLeave()).toBe(true);
+    confirm.mockRestore();
   });
 });

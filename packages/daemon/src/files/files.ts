@@ -132,7 +132,6 @@ export function writeText(root: string, rel: string, content: string, baseHash: 
   const bytes = Buffer.from(content, 'utf8');
   if (bytes.length > MAX_EDIT_BYTES) throw new FileError(413, 'That is too large to save from here.');
   const realRoot = realpathSync(root);
-  const target = join(realRoot, ...parts);
   // The folder it goes in must exist (or be made) inside the root, following no link out.
   const parentParts = parts.slice(0, -1);
   let parentReal: string;
@@ -155,6 +154,10 @@ export function writeText(root: string, rel: string, content: string, baseHash: 
     parentReal = realpathSync(at);
   }
   if (!inside(realRoot, parentReal)) throw new FileError(403, 'That folder is a link to somewhere outside the project, so nothing is saved there.');
+  // As when reading: a link inside the project may still lead into .git (where a saved hook would run) or .agentmesh.
+  if (relative(realRoot, parentReal).split(sep).some((s) => HIDDEN_DIRS.has(s.toLowerCase()))) throw new FileError(403, "That folder leads into git's or AgentMesh's own folder, so nothing is saved there.");
+  // Written in the folder that was checked, never again through the path as given.
+  const target = join(parentReal, parts.at(-1)!);
   let existing: Buffer | null;
   let mode: number | null = null;
   try {

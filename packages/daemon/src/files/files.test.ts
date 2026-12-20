@@ -108,6 +108,14 @@ describe('saving', () => {
   it('never writes through a link, into .git or .agentmesh, or out of the project', () => {
     expect(status(() => writeText(root, 'escape/private.txt', 'pwned', hashOf(Buffer.from('outside the project'))))).toBe(403);
     expect(status(() => writeText(root, 'escape/new.txt', 'pwned', null))).toBe(403);
+    // A link inside the project into .git (a saved hook would run) or .agentmesh: never written through.
+    mkdirSync(join(root, '.git', 'hooks'));
+    symlinkSync(join(root, '.git', 'hooks'), join(root, 'src', 'hooks'), 'junction');
+    symlinkSync(join(root, '.agentmesh'), join(root, 'state'), 'junction');
+    expect(status(() => writeText(root, 'src/hooks/pre-commit', 'echo pwned', null))).toBe(403);
+    expect(status(() => writeText(root, 'state/mesh.db', 'x', hashOf(Buffer.from('db'))))).toBe(403);
+    expect(existsSync(join(root, '.git', 'hooks', 'pre-commit'))).toBe(false);
+    expect(readFileSync(join(root, '.agentmesh', 'mesh.db'), 'utf8')).toBe('db');
     expect(existsSync(join(outside, 'new.txt'))).toBe(false);
     expect(readFileSync(join(outside, 'private.txt'), 'utf8')).toBe('outside the project');
     expect(status(() => writeText(root, '.git/config', 'x', null))).toBe(403);
@@ -155,6 +163,13 @@ describe('the cockpit routes', () => {
     await expect(call('GET', '/api/files/read?root=project&path=..%2Fx')).rejects.toThrow(/up out of the folder/);
     const timeline = daemon.db.prepare("SELECT text FROM events WHERE agent_id = 'human'").all() as { text: string }[];
     expect(timeline.map((e) => e.text)).toContain('edited README.md in the project');
+
+    // A large file is saved through the route as well (other routes keep the small limit), even when every character is escaped in JSON.
+    const big = '"\\'.repeat(Math.floor((MAX_EDIT_BYTES - 16) / 2)); // ~2 MiB of characters JSON doubles
+    const now = await call<{ hash: string }>('GET', '/api/files/read?root=project&path=README.md');
+    expect(await call('POST', '/api/files/write', { root: 'project', path: 'README.md', content: big, baseHash: now.hash })).toMatchObject({ ok: true });
+    expect(readFileSync(join(repo, 'README.md'), 'utf8')).toBe(big);
+    await expect(call('POST', '/api/agents/settings', { agentId: 'claude-1', model: 'x'.repeat(70 * 1024) })).rejects.toThrow(/too large/);
 
     // A task's workspace: shown, never written.
     const wt = join(repo, '.agentmesh', 'worktrees', 'wt-T1');

@@ -69,6 +69,19 @@ describe('choosing a model on the agent card', () => {
     await waitFor(() => expect(screen.getByRole('alert').textContent).toMatch(/is not a model name/));
   });
 
+  it('asks for the list again after it could not be read', async () => {
+    let fail = true;
+    const daemon = fakeDaemon({ '/api/models': () => (fail ? { status: 500, body: { error: 'agy did not answer' } } : MODELS) });
+    render(ModelPicker, { setting: claude, onChanged: vi.fn() });
+    await fireEvent.click(screen.getByRole('button', { name: /Change/ }));
+    await screen.findByRole('alert');
+    await fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    fail = false;
+    await fireEvent.click(screen.getByRole('button', { name: /Change/ }));
+    await waitFor(() => expect([...select().options].some((o) => o.value === 'opus')).toBe(true));
+    expect(daemon.posts('/api/models')).toHaveLength(2);
+  });
+
   it('is on the agent card, and not there for a tool defined by hand', () => {
     fakeDaemon({});
     const agent = { id: 'claude-1', name: 'Claude', platform: 'CLAUDE_CODE', status: 'IDLE', currentTaskId: null, doing: null };

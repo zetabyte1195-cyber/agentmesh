@@ -3,6 +3,7 @@
   // WebSocket (no polling). Navigation is a sidebar; Home is the first screen, Board is the detailed view.
   import { type ComponentProps, onMount, tick } from 'svelte';
   import type { AgentInfo } from './AgentCard.svelte';
+  import { mayLeave } from './leave';
   import { type ActivityState, applyChange, mergeEntries } from './activity';
   import { type UsageTotals } from './api';
   import Board from './Board.svelte';
@@ -63,6 +64,8 @@
     schedules: (snapshot?.schedules?.items ?? []).filter((s) => s.disabledReason).length,
   });
   let auth = $state<'checking' | 'ok' | 'login'>('checking');
+  // The desktop app signs a window in again by itself; a browser needs a link from the terminal.
+  const inDesktopApp = typeof navigator !== 'undefined' && /\bElectron\//.test(navigator.userAgent);
   // Not yet opened is not the same as lost: the first connection is made just after the first snapshot arrives.
   let link = $state<'connecting' | 'live' | 'lost'>('connecting');
   let refreshTimer: ReturnType<typeof setTimeout> | undefined;
@@ -141,6 +144,7 @@
 
   /** Go to a screen, and optionally land on one element of it (for example one mission's card). */
   async function navigate(v: View, focus?: string): Promise<void> {
+    if (v !== view && !mayLeave()) return;
     chosen = v;
     window.scrollTo({ top: 0 });
     if (!focus) return;
@@ -174,7 +178,11 @@
     <section class="mt-6 rounded-lg border border-stone-200 bg-white p-6 dark:border-stone-800 dark:bg-stone-900">
       <h2 class="font-semibold">Sign in</h2>
       <p class="mt-2 text-sm text-stone-600 dark:text-stone-300">
-        Open the one-time login link printed in the terminal where you ran <code class="font-mono">agentmesh start</code>. Each link works once.
+        {#if inDesktopApp}
+          AgentMesh restarted, so this window is signing in again by itself. If this stays, close the project's window and open the project again.
+        {:else}
+          Open the one-time login link printed in the terminal where you ran <code class="font-mono">agentmesh start</code> (or run <code class="font-mono">agentmesh login</code>). Each link works once.
+        {/if}
       </p>
     </section>
   </main>

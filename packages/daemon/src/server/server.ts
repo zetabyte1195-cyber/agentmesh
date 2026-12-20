@@ -64,7 +64,7 @@ export interface DaemonServerOptions {
 export class DaemonServer {
   private readonly http: Server;
   private readonly wss: WebSocketServer;
-  private readonly routes = new Map<string, { auth: RouteAuth; handler: RouteHandler }>();
+  private readonly routes = new Map<string, { auth: RouteAuth; handler: RouteHandler; maxBody?: number }>();
   private readonly loginCodes = new Map<string, number>(); // code → expiry
   private readonly maxBody: number;
   private port = 0;
@@ -84,9 +84,9 @@ export class DaemonServer {
     });
   }
 
-  /** Register a route. Exact method + path match. */
-  route(method: string, path: string, auth: RouteAuth, handler: RouteHandler): void {
-    this.routes.set(`${method.toUpperCase()} ${path}`, { auth, handler });
+  /** Register a route. Exact method + path match. `maxBodyBytes` raises the body limit for this route only (it is checked after authentication). */
+  route(method: string, path: string, auth: RouteAuth, handler: RouteHandler, options: { maxBodyBytes?: number } = {}): void {
+    this.routes.set(`${method.toUpperCase()} ${path}`, { auth, handler, ...(options.maxBodyBytes ? { maxBody: options.maxBodyBytes } : {}) });
   }
 
   async listen(): Promise<number> {
@@ -173,7 +173,7 @@ export class DaemonServer {
       const principal = this.authenticate(req, route.auth);
       // Always read (and size-cap) the body before the handler runs, so the limit holds for every
       // route and encoding, including chunked bodies to handlers that never read them (P2.4 hardening).
-      const body = await this.readBody(req);
+      const body = await this.readBody(req, route.maxBody ?? this.maxBody);
       const result = await route.handler({ req, res, url, principal, body: () => Promise.resolve(body) });
       if (!res.writableEnded) this.json(res, 200, result ?? { ok: true });
     } catch (err) {
@@ -225,14 +225,14 @@ export class DaemonServer {
     res.end();
   }
 
-  private readBody(req: IncomingMessage): Promise<string> {
+  private readBody(req: IncomingMessage, limit: number): Promise<string> {
     return new Promise((resolve, reject) => {
       let size = 0;
       let tooLarge = false;
       const chunks: Buffer[] = [];
       req.on('data', (chunk: Buffer) => {
         size += chunk.length;
-        if (size > this.maxBody && !tooLarge) {
+        if (size > limit && !tooLarge) {
           // Stop buffering but don't destroy the socket yet: the 413 must reach the client first.
           // The response carries Connection: close, so the socket ends after it is written.
           tooLarge = true;

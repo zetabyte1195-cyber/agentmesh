@@ -198,6 +198,16 @@ describe('running AgentMesh', () => {
     const nodeDir = dirname(process.execPath);
     expect(findOnPath('node', { PATH: ['.', 'relative', nodeDir].join(delimiter) })?.toLowerCase()).toBe(join(nodeDir, process.platform === 'win32' ? 'node.exe' : 'node').toLowerCase());
     expect(findOnPath('node', { PATH: ['.', 'relative'].join(delimiter) })).toBeNull();
+    // Windows: the variable may be spelled in any case.
+    if (process.platform === 'win32') expect(findOnPath('node', { path: nodeDir }, 'win32')?.toLowerCase()).toBe(join(nodeDir, 'node.exe').toLowerCase());
+    // A folder named like the program is skipped.
+    const fake = mkdtempSync(join(tmpdir(), 'am-path-'));
+    try {
+      mkdirSync(join(fake, process.platform === 'win32' ? 'node.exe' : 'node'));
+      expect(findOnPath('node', { PATH: [fake, nodeDir].join(delimiter) })?.toLowerCase()).toBe(join(nodeDir, process.platform === 'win32' ? 'node.exe' : 'node').toLowerCase());
+    } finally {
+      rmSync(fake, { recursive: true, force: true });
+    }
     expect(isAlive(process.pid)).toBe(true);
     expect(isAlive(2 ** 22 + 12345)).toBe(false);
   });

@@ -47,8 +47,8 @@
     try {
       choices = await ask;
     } catch (e) {
+      // Not kept: the next Change asks again.
       error = `Could not read the list of models: ${(e as Error).message}. You can still type one under "Other".`;
-      choices = { models: [], note: '' };
     } finally {
       loading = false;
     }
