@@ -2,6 +2,12 @@
 
 What changed in each release, newest first. AgentMesh is young: until 1.0, any release may change how things look or are named, and the notes below say when something you rely on moved.
 
+## Unreleased
+
+### Fixed
+
+- **Tools: a password inside a URL in a command's arguments is now hidden** (for example `postgresql://user:password@host/db` passed to a database MCP server). A password in a server's own `url` was already hidden.
+
 ## 0.3.1 (2026-12-20)
 
 ### Fixed

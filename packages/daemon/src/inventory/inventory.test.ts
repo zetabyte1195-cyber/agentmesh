@@ -231,6 +231,14 @@ describe('hiding secrets', () => {
     for (const bad of SECRETS.filter((s) => /^(sbp_|sk-|ghp_|Qx7)/.test(s))) expect(looksSecret(bad)).toBe(true);
   });
 
+  it('hides a password inside a URL in an argument, a NAME=value pair and longer text', () => {
+    expect(redactArgs(['-y', 'server-postgres', 'postgresql://shop:pa55word@localhost:5432/shop'])).toEqual(['-y', 'server-postgres', `postgresql://shop:${HIDDEN}@localhost:5432/shop`]);
+    expect(redactArgs(['--db=mysql://root:pa55word@db/app'])).toEqual([`--db=mysql://root:${HIDDEN}@db/app`]);
+    expect(redactCommand('connect redis://:pa55word@cache:6379 now')).toBe(`connect redis://:${HIDDEN}@cache:6379 now`);
+    // A URL with no password, and an e-mail-like user@host, are left alone.
+    expect(redactArgs(['postgresql://localhost:5432/shop', 'git@github.com:org/repo.git'])).toEqual(['postgresql://localhost:5432/shop', 'git@github.com:org/repo.git']);
+  });
+
   it('leaves Windows paths and host:port arguments exactly as written', () => {
     const args = ['E:\\Tools\\server\\index.js', 'C:/tools/x.js', '--bind', 'localhost:8934', '127.0.0.1:8080', 'Accept:application/json'];
     expect(redactArgs(args)).toEqual(args);

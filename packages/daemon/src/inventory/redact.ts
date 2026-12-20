@@ -48,6 +48,8 @@ const SECRET_HEADER = /(auth|token|secret|passw|api[-_]?key|access[-_]?key|cooki
 /** Hide every credential-shaped piece of a free text, and the word after "Bearer"/"Basic"/"token". */
 function scrub(text: string): string {
   let out = text.replace(/\b(Bearer|Basic|token)(\s+)\S+/gi, (_m, kind: string, gap: string) => `${kind}${gap}${HIDDEN}`);
+  // A password in a URL anywhere in the text (postgresql://user:password@host, redis://:password@host).
+  out = out.replace(/\b([a-z][a-z0-9+.-]*:\/\/[^\s:@/]*:)[^\s@/]+@/gi, (_m, start: string) => `${start}${HIDDEN}@`);
   for (const r of SECRET_INSIDE) out = out.replace(r, HIDDEN);
   return out;
 }

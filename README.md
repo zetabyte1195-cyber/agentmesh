@@ -10,13 +10,15 @@ your brief ─► plan (agent you pick) ─► gaps found (the other agents) ─
           ─► another agent reviews it ─► the checks pass ─► merged into your main branch
 ```
 
-![The AgentMesh cockpit: a headline saying two things need you, a plan to read and a question to answer, then progress, cost and the agents at work](docs/images/home-light.png)
+![The AgentMesh cockpit on Home: the headline "One thing needs you" with a plan ready to read, the cost so far, both agents with their runs, the mission waiting for you and the recent runs](docs/images/home.png)
 
-The cockpit opens on **Home**: one sentence on what is happening, and what only you can do about it. The picture above is a demo project with made-up missions. Dark mode follows your system, or you can pick it.
+The cockpit opens on **Home**: one sentence on what is happening, and what only you can do about it. Here Claude has written a plan, Gemini has looked for gaps in it, Claude has revised it, and it now waits for you; those three runs cost $2.08. The pictures in this README come from a small real mission in a demo project. Dark mode follows your system, or you can pick it.
 
 **New here? Follow [INSTALL.md](INSTALL.md)**: it goes step by step from an empty computer to your first finished mission.
 
-**On Windows, there is also a desktop app:** download `AgentMesh-Setup.exe` from the [latest release](https://github.com/zetabyte1195-cyber/agentmesh/releases/latest) and open it. It brings its own Node and AgentMesh, opens each project in its own window, and adds a **Files** page with a code editor and a **Tools** page listing each agent tool's MCP servers, plugins and skills. It is not signed yet, so Windows warns before the first start ([how to get past it](INSTALL.md#the-desktop-app-windows)).
+**On Windows, there is also a desktop app:** download `AgentMesh-Setup.exe` from the [latest release](https://github.com/zetabyte1195-cyber/agentmesh/releases/latest) and open it. It brings its own Node and AgentMesh, and opens each project in its own window, signed in by itself. It is not signed yet, so Windows warns before the first start ([how to get past it](INSTALL.md#the-desktop-app-windows)).
+
+<img src="docs/images/desktop-start.png" alt="The desktop app's start window: Open folder, and the recent projects with one marked open" width="640">
 
 ## Quick start
 
@@ -35,11 +37,15 @@ agentmesh start                      # opens the cockpit in your browser
 In the cockpit:
 
 1. **Setup** shows your agents, whether each works, and how your project is checked.
-2. **Missions**: describe what you want (or start from one of the ready-made ideas), pick who writes the plan and who looks for gaps, press **Start**.
+2. **Missions**: describe what you want (or start from one of the ready-made ideas), pick who writes the plan and who looks for gaps, press **Start**. You can also set a spending limit.
+
+   ![Starting a mission: ready-made ideas, a name, the brief, who writes the plan, who looks for gaps, and a spending limit of $4](docs/images/new-mission.png)
 3. Read the plan when it says **Waiting for you**. **Approve and build**, or ask for another review round, or tell the planner what to change. Nothing is built until you approve.
 4. Watch the tasks appear and finish. **Home** lists everything that needs you: a plan to read, a question to answer, an agent that gave up. The **Board** has the detail, and **Runs** shows every agent run.
 
-![A plan waiting for approval: the steps of the mission, the plan itself, and the buttons Approve and build, Another review round, or Ask for these changes](docs/images/plan-approval.png)
+![A plan waiting for your call: the end of Claude's plan, Gemini's gaps (a contradiction, missing tests, correctness risks, an unclear scope), and the buttons Approve and build or Another review round](docs/images/plan-review.png)
+
+The reviewer's notes are specific: above, Gemini found a contradiction in how blank searches behave, tests the plan left out, and a counting bug the plan would have shipped.
 
 To use an existing project, run `agentmesh init` inside it instead. It must be a git repository with at least one commit.
 
@@ -63,6 +69,14 @@ Before anything is merged, AgentMesh runs one command that decides whether the p
 - **Tell me when something needs me.** In **Setup**, switch on desktop notifications (they work while the cockpit page is open in any tab), and/or give a webhook address that is called when a plan is ready, an agent asks you something, an agent gives up, a mission finishes, or a mission reaches its spending limit. The webhook body is JSON, signed with a secret you choose (`X-AgentMesh-Signature`, HMAC-SHA256 of the body), so a receiver can check it. **Send a test** shows what arrives. It has been tested against a plain HTTP receiver, not against a particular chat or phone service.
 - **About this project.** A short note (up to 3,500 characters, in **Setup**) that is added to every agent's instructions: how the project is run, conventions, what to leave alone.
 - **Watch the work.** What each agent is doing, as it happens: the files it reads and writes, the commands it runs, what it says. Shown on its card, on the task's panel on the **Board** and in **Runs**, with the files the task has changed so far (from git). Only names of files and commands are kept; what a tool returned is not.
+- **Files.** The project's files, and what each agent has in its own workspace, in a code editor. You can edit and save the project's files; an agent's workspace is read-only. A save never overwrites a file that changed since you opened it (for example because an agent's work landed): the page tells you and lets you choose.
+
+  ![Files: the project's folders on the left and src/shelf.js open in the code editor](docs/images/files.png)
+
+- **Tools.** What each agent tool can use: its MCP servers, plugins and skills, read from the tool's own settings, with whether each is on and where it comes from. It only reads them, and keys, tokens and passwords are hidden.
+
+  ![Tools: Claude Code's MCP servers, each marked On or Asks first, with what it runs, where it is set, and a database password hidden](docs/images/tools.png)
+
 - **A Board you can read.** Every stage as a column, who has each task, what it is blocked by, filters by mission and agent, and a panel per task with an **Open in editor** button.
 - **Choose each agent's model, and allow sub-agents.** In **Setup**: the model for Claude Code and for Antigravity (blank is the tool's own default), and, for Claude Code, whether it may start sub-agents. Both apply from the agent's next run.
 - **A spending limit per mission.** When you start a mission (or later, on its card) you can say "stop around $5" or "around 2 million tokens". Once the mission has used about that much, no more runs start for it, you are told, and you choose: raise the limit and it carries on, or cancel it. Other missions are not held up. It counts only what the agent tools report: Claude Code reports dollars and tokens, Antigravity tokens only, a tool in plain-text mode nothing, so a dollar limit cannot see a tool that reports no cost. Cached input is not counted. A run already going finishes, so a mission can go a little over. Scheduled missions have no limit of their own yet; set one on the mission's card once it starts.
@@ -90,6 +104,8 @@ Before anything is merged, AgentMesh runs one command that decides whether the p
 | `agentmesh repair` | Fix AgentMesh's own database engine if it stopped loading (it downloads it again). |
 
 ## Adding another agent tool
+
+![Setup: Claude Code and Antigravity, both verified, and ready-made recipes for Codex CLI, Gemini CLI, opencode and Claude Code on a local model](docs/images/setup.png)
 
 Claude Code and Antigravity are built in. **Setup** also has ready-made recipes for **Codex CLI**, **Gemini CLI** and **opencode**, each added as "not verified". They are written from each tool's documentation, and **nobody has run them yet**: expect to adjust them, and use **Test that it works** before trusting one. Each recipe lists what to check first.
 
