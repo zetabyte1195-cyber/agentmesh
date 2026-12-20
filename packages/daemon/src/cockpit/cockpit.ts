@@ -13,6 +13,8 @@ import { MAX_SCHEDULES, type ScheduleService } from '../schedules/index.js';
 import { type SandboxRuntime, lintWrapper } from '../sandbox/index.js';
 import { collectNotices } from '../notify/index.js';
 import { isInside } from '../git/links.js';
+import { collectInventory } from '../inventory/index.js';
+import { ensureDir, FileError, listDir, readText, writeText } from '../files/index.js';
 import { type DaemonServer, HttpError } from '../server/index.js';
 
 export interface CockpitOptions {
@@ -73,6 +75,77 @@ export function cockpitSnapshot({ board, db, dispatcher, missions, leases, playb
 
 export function registerCockpit(options: CockpitOptions): void {
   options.server.route('GET', '/api/state', 'human', () => cockpitSnapshot(options));
+
+  // ---- Files: browse the project and the tasks' workspaces, edit the project (see files/files.ts) ----
+  /** The folder a file request is about: 'project', or 'task:<id>' (that task's workspace, read-only). */
+  const fileRoot = (raw: string | null): { dir: string; editable: boolean } => {
+    if (!options.root) throw new HttpError(409, 'The project folder is not known.');
+    if (!raw || raw === 'project') return { dir: options.root, editable: true };
+    const m = /^task:([A-Za-z0-9._-]{1,80})$/.exec(raw);
+    if (!m) throw new HttpError(400, 'root must be "project" or "task:<id>"');
+    const row = options.db.prepare('SELECT worktree_path FROM tasks WHERE id = ?').get(m[1]) as { worktree_path: string | null } | undefined;
+    if (!row) throw new HttpError(404, `Unknown task ${m[1]}`);
+    const wt = row.worktree_path;
+    if (!wt || !existsSync(wt)) throw new HttpError(409, 'This task has no workspace yet.');
+    if (!isInside(options.root, wt) || !trustedWorkspace(wt, options.root)) throw new HttpError(409, "This task's workspace is not one AgentMesh made for this project, so it is not shown.");
+    return { dir: ensureDir(wt), editable: false };
+  };
+  const fileErrors = <T>(fn: () => T): T => {
+    try {
+      return fn();
+    } catch (err) {
+      if (err instanceof FileError) throw new HttpError(err.status, err.message);
+      throw err;
+    }
+  };
+
+  options.server.route('GET', '/api/files/roots', 'human', () => {
+    const tasks = options.db.prepare("SELECT id, title, status, worktree_path FROM tasks WHERE worktree_path IS NOT NULL ORDER BY updated_at DESC LIMIT 100").all() as { id: string; title: string; status: string; worktree_path: string }[];
+    return {
+      roots: [
+        { id: 'project', label: 'Project (main branch)', editable: true },
+        ...tasks.filter((t) => existsSync(t.worktree_path) && !!options.root && isInside(options.root, t.worktree_path)).map((t) => ({ id: `task:${t.id}`, label: `${t.id} · ${t.title}`, status: t.status, editable: false })),
+      ],
+    };
+  });
+
+  options.server.route('GET', '/api/files/list', 'human', ({ url }) => {
+    const root = fileRoot(url.searchParams.get('root'));
+    return fileErrors(() => ({ ...listDir(root.dir, url.searchParams.get('path') ?? ''), editable: root.editable }));
+  });
+
+  options.server.route('GET', '/api/files/read', 'human', ({ url }) => {
+    const root = fileRoot(url.searchParams.get('root'));
+    return fileErrors(() => ({ ...readText(root.dir, url.searchParams.get('path') ?? ''), editable: root.editable }));
+  });
+
+  options.server.route('POST', '/api/files/write', 'human', async ({ principal, body }) => {
+    let raw: { root?: unknown; path?: unknown; content?: unknown; baseHash?: unknown };
+    try {
+      raw = JSON.parse((await body()) || '{}') as typeof raw;
+    } catch {
+      throw new HttpError(400, 'Body must be JSON');
+    }
+    if (typeof raw.path !== 'string' || typeof raw.content !== 'string') throw new HttpError(400, 'path and content are required');
+    if (raw.baseHash !== null && (typeof raw.baseHash !== 'string' || !/^[0-9a-f]{64}$/.test(raw.baseHash))) throw new HttpError(400, 'baseHash must be the hash the file had when it was opened, or null for a new file');
+    const root = fileRoot(typeof raw.root === 'string' ? raw.root : 'project');
+    if (!root.editable) throw new HttpError(403, "A task's workspace belongs to the agent working in it, so it is not edited here.");
+    try {
+      const saved = writeText(root.dir, raw.path, raw.content, raw.baseHash as string | null);
+      options.board.recordControl(principal!, `${saved.created ? 'created' : 'edited'} ${saved.path} in the project`);
+      return { ok: true, ...saved };
+    } catch (err) {
+      if (err instanceof FileError && err.status === 409) return { ok: false, conflict: true, message: err.message, currentHash: (err as FileError & { currentHash?: string | null }).currentHash ?? null };
+      if (err instanceof FileError) throw new HttpError(err.status, err.message);
+      throw err;
+    }
+  });
+
+  // The agent tools' MCP servers, skills and plugins, read from their own files (read-only, secrets hidden).
+  options.server.route('GET', '/api/inventory', 'human', async () => {
+    if (!options.root) throw new HttpError(409, 'The project folder is not known, so its tools cannot be listed.');
+    return collectInventory({ root: options.root });
+  });
 
   // What a run did (as far as it is kept: a bounded number of runs, in memory, until AgentMesh stops).
   options.server.route('GET', '/api/activity', 'human', ({ url }) => {

@@ -4,3 +4,4 @@ dist/
 *.tsbuildinfo
 .agentmesh/
 release/
+packages/desktop/build/

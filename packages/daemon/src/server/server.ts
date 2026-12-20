@@ -6,7 +6,7 @@
 import { randomBytes } from 'node:crypto';
 import { type IncomingMessage, type Server, type ServerResponse, createServer } from 'node:http';
 import { readFile, stat } from 'node:fs/promises';
-import { extname, join, resolve, sep } from 'node:path';
+import { basename, extname, join, resolve, sep } from 'node:path';
 import { WebSocket, WebSocketServer } from 'ws';
 import { AuthError, type IdentityService, ImpersonationError, type Principal } from '../identity/index.js';
 import { extractBearer } from '../identity/tokens.js';
@@ -21,6 +21,7 @@ const MIME: Record<string, string> = {
   '.json': 'application/json',
   '.ico': 'image/x-icon',
   '.woff2': 'font/woff2',
+  '.ttf': 'font/ttf',
 };
 export const SESSION_COOKIE = 'agentmesh_session';
 const LOGIN_CODE_TTL_MS = 5 * 60_000;
@@ -252,13 +253,28 @@ export class DaemonServer {
     if (file !== root && !file.startsWith(root + sep)) throw new HttpError(404, 'Not found'); // path traversal
     const isFile = await stat(file).then((s) => s.isFile(), () => false);
     if (!isFile) file = join(root, 'index.html');
-    const body = await readFile(file).catch(() => null);
+    let body: Buffer | string | null = await readFile(file).catch(() => null);
     if (!body) throw new HttpError(404, 'Cockpit not built (run npm run build)');
+    // The page gets a fresh nonce on every load. Only style elements carrying it pass the CSP: the code editor
+    // (Monaco) creates its theme as <style> elements, and the Files page hands them this nonce. Scripts stay
+    // 'self' only, so injected markup still cannot run anything. The editor also places each line with a style
+    // attribute (style="top:…"), so the page allows style attributes (style-src-attr), never style elements: an
+    // attribute styles only its own element and has no selectors, and what it may load is still held to img-src and font-src.
+    let styleSrc = "'self'";
+    let styleAttr = '';
+    const isPage = basename(file) === 'index.html';
+    if (isPage) {
+      const nonce = randomBytes(16).toString('base64');
+      body = body.toString('utf8').replace('<meta name="agentmesh-style-nonce" content="" />', `<meta name="agentmesh-style-nonce" content="${nonce}" />`);
+      styleSrc = `'self' 'nonce-${nonce}'`;
+      styleAttr = "; style-src-attr 'unsafe-inline'";
+    }
     res.writeHead(200, {
       'Content-Type': MIME[extname(file)] ?? 'application/octet-stream',
-      'Content-Security-Policy': "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self' ws://127.0.0.1:* ws://localhost:*; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
+      'Content-Security-Policy': `default-src 'self'; script-src 'self'; style-src ${styleSrc}${styleAttr}; img-src 'self' data:; font-src 'self'; worker-src 'self'; connect-src 'self' ws://127.0.0.1:* ws://localhost:*; frame-ancestors 'none'; base-uri 'none'; form-action 'self'`,
       'X-Frame-Options': 'DENY',
       'Referrer-Policy': 'no-referrer',
+      ...(isPage ? { 'Cache-Control': 'no-store' } : {}),
     });
     res.end(body);
   }

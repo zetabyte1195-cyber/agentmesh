@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { initProject } from '../init/index.js';
-import { callDaemon, daemonFile, NotRunningError, projectRoot, readDaemonRecord } from './runtime.js';
+import { callDaemon, daemonFile, helloProof, NotRunningError, projectRoot, readDaemonRecord, writeDaemonRecord } from './runtime.js';
 import { startDaemon, type RunningDaemon } from './start.js';
 import { formatStatus, projectStatus } from './status.js';
 
@@ -114,5 +114,33 @@ describe('command line ↔ running daemon', () => {
     daemon = await startDaemon({ repoRoot: repo, port, autoDispatch: false, log: () => {} });
     const res = await fetch(`http://127.0.0.1:${port}/api/state`, { headers: { Authorization: `Bearer ${token}` } });
     expect(res.status).toBe(401);
+  });
+  it('proves who it is without the token: GET /api/hello answers a challenge with an HMAC of it', async () => {
+    daemon = await startDaemon({ repoRoot: repo, port: 0, autoDispatch: false, log: () => {}, record: true, runtimeDir: home });
+    const { token, port } = readDaemonRecord(await projectRoot(repo), home)!;
+    const nonce = 'ab'.repeat(16);
+    const res = await fetch(`http://127.0.0.1:${port}/api/hello?nonce=${nonce}`);
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ agentmesh: true, proof: helloProof(token, nonce) });
+    expect(helloProof(token, nonce)).not.toContain(token);
+    for (const bad of ['', 'xyz', 'AB'.repeat(16), 'ab'.repeat(8), 'ab'.repeat(65)]) {
+      expect((await fetch(`http://127.0.0.1:${port}/api/hello?nonce=${bad}`)).status).toBe(400);
+    }
+  });
+
+  it('revokes the token a crashed daemon left in its record', async () => {
+    const root = await projectRoot(repo);
+    daemon = await startDaemon({ repoRoot: repo, port: 0, autoDispatch: false, log: () => {}, record: true, runtimeDir: home });
+    // A crash: the record stays, its process is gone, and its token was never revoked.
+    const leftover = daemon.identity.issueToken('human', 'cli');
+    const port = daemon.port;
+    writeDaemonRecord({ root, port, pid: 2 ** 22 + 12345, token: leftover, startedAt: new Date().toISOString() }, home);
+    expect((await fetch(`http://127.0.0.1:${port}/api/state`, { headers: { Authorization: `Bearer ${leftover}` } })).status).toBe(200);
+    await daemon.stop();
+    daemon = await startDaemon({ repoRoot: repo, port, autoDispatch: false, log: () => {}, record: true, runtimeDir: home });
+    expect((await fetch(`http://127.0.0.1:${port}/api/state`, { headers: { Authorization: `Bearer ${leftover}` } })).status).toBe(401);
+    const fresh = readDaemonRecord(root, home)!;
+    expect(fresh.token).not.toBe(leftover);
+    expect((await fetch(`http://127.0.0.1:${port}/api/state`, { headers: { Authorization: `Bearer ${fresh.token}` } })).status).toBe(200);
   });
 });

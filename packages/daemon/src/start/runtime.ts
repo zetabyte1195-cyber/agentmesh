@@ -5,7 +5,7 @@
 // it), readable only by the user on macOS/Linux. The command line then calls the daemon's existing
 // Human-only routes with that token as a Bearer credential, so every rule and timeline entry is the same
 // as for a click in the cockpit. The token is revoked and the file removed when the daemon stops.
-import { createHash } from 'node:crypto';
+import { createHash, createHmac } from 'node:crypto';
 import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -60,6 +60,15 @@ export function removeDaemonRecord(root: string, pid: number, dir = runtimeDir()
   const current = readDaemonRecord(root, dir);
   if (current && current.pid !== pid) return;
   rmSync(daemonFile(root, dir), { force: true });
+}
+
+/**
+ * The answer to GET /api/hello?nonce=…: proves the daemon holds the token in its record without sending it.
+ * A client checks it before it sends the token, so a stale record (a crashed daemon whose port another program
+ * now uses) never hands the token to that program.
+ */
+export function helloProof(token: string, nonce: string): string {
+  return createHmac('sha256', token).update(`agentmesh-hello:${nonce}`).digest('hex');
 }
 
 export function isAlive(pid: number): boolean {

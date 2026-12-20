@@ -151,6 +151,17 @@ When the mission says **Done**, the finished work is in your folder as ordinary 
 | `agentmesh doctor` | Check that everything still works. |
 | `agentmesh update` | Install the newest release (asks first). |
 
+## The desktop app (Windows)
+
+Instead of the command line, you can use the desktop app. It brings its own Node and AgentMesh, so you can skip step 2 and step 3. You still need git and an agent tool you have signed in to (step 4).
+
+1. Download `AgentMesh-Setup.exe` from the [latest release](https://github.com/zetabyte1195-cyber/agentmesh/releases/latest). To check it, compare `(Get-FileHash .\AgentMesh-Setup.exe -Algorithm SHA256).Hash` with `AgentMesh-Setup.exe.sha256` next to it.
+2. Open it. **Windows protected your PC** appears because the app is not signed yet: click **More info**, then **Run anyway**. It installs for your user only (no administrator needed) and adds AgentMesh to the Start menu and the desktop.
+3. Open AgentMesh, choose **Open folder**, and pick your project, or an empty folder for a new one. The app sets it up (the same as `agentmesh init`), starts it and signs you in. Each project gets its own window.
+4. When you close a window, the app asks whether AgentMesh should keep running for that project (agents keep working) or stop.
+
+The app does not add the `agentmesh` command to your terminal, and it does not update itself: to update, download and open the newer installer. To remove it, use **Installed apps** in Windows settings; your projects are not touched.
+
 ## Updating
 
 Run `agentmesh update`. It looks for a newer release on GitHub, tells you what it found, and asks before installing. `agentmesh update --check` only looks.

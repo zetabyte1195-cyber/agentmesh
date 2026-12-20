@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; base-uri 'none'; form-action 'none'" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>AgentMesh</title>
+    <link rel="stylesheet" href="start.css" />
+    <script src="start.js" defer></script>
+  </head>
+  <body>
+    <main class="sheet">
+      <section class="intro">
+        <p class="eyebrow">Local-first · your agents, your computer</p>
+        <h1>AgentMesh</h1>
+        <p class="lede">Open a project to let Claude Code, Antigravity and your other agent tools plan, build and review each other's work while you steer.</p>
+        <div class="actions">
+          <button id="open" class="primary" type="button">Open folder…</button>
+          <span class="hint">Ctrl+O</span>
+        </div>
+
+        <div id="check" class="card" hidden>
+          <h2 id="check-title"></h2>
+          <p id="check-path" class="path"></p>
+          <p id="check-text"></p>
+          <div class="actions">
+            <button id="check-setup" class="primary" type="button">Set up and open</button>
+            <button id="check-cancel" type="button">Cancel</button>
+          </div>
+        </div>
+
+        <div id="busy" class="card busy" hidden role="status" aria-live="polite">
+          <span class="spinner" aria-hidden="true"></span>
+          <span id="busy-text"></span>
+        </div>
+
+        <div id="error" class="card error" hidden role="alert">
+          <h2 id="error-title">Something went wrong</h2>
+          <pre id="error-text"></pre>
+          <div class="actions"><button id="error-close" type="button">Close</button></div>
+        </div>
+      </section>
+
+      <section class="recent" aria-labelledby="recent-title">
+        <header>
+          <h2 id="recent-title">Recent projects</h2>
+          <button id="refresh" class="quiet" type="button" title="Refresh">Refresh</button>
+        </header>
+        <ul id="recent-list"></ul>
+        <p id="recent-empty" class="empty" hidden>No projects yet. Open a folder to start: any git repository works, and an empty folder becomes a new one.</p>
+      </section>
+
+      <footer class="title-block">
+        <span>AgentMesh</span>
+        <span id="version"></span>
+        <span>Sheet 1 of 1</span>
+      </footer>
+    </main>
+  </body>
+</html>

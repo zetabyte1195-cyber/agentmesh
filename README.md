@@ -16,6 +16,8 @@ The cockpit opens on **Home**: one sentence on what is happening, and what only 
 
 **New here? Follow [INSTALL.md](INSTALL.md)**: it goes step by step from an empty computer to your first finished mission.
 
+**On Windows, there is also a desktop app:** download `AgentMesh-Setup.exe` from the [latest release](https://github.com/zetabyte1195-cyber/agentmesh/releases/latest) and open it. It brings its own Node and AgentMesh, opens each project in its own window, and adds a **Files** page with a code editor and a **Tools** page listing each agent tool's MCP servers, plugins and skills. It is not signed yet, so Windows warns before the first start ([how to get past it](INSTALL.md#the-desktop-app-windows)).
+
 ## Quick start
 
 You need **Node 22+**, **git**, and at least one agent tool (**Claude Code** or **Google Antigravity**) that you have signed in to once. [INSTALL.md](INSTALL.md) explains each one.

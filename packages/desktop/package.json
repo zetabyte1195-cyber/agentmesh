@@ -1,0 +1,12 @@
+{
+  "name": "@agentmesh/desktop",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "AgentMesh desktop app (Electron): a start window and one window per project, each showing that project's cockpit.",
+  "main": "dist/main.js",
+  "devDependencies": {
+    "electron": "^45.8.2",
+    "electron-builder": "^26.18.0"
+  }
+}

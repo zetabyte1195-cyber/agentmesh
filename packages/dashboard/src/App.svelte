@@ -7,6 +7,7 @@
   import { type UsageTotals } from './api';
   import Board from './Board.svelte';
   import Controls from './Controls.svelte';
+  import Files from './Files.svelte';
   import Home from './Home.svelte';
   import Missions from './Missions.svelte';
   import { announce, freshNotices, titleFor } from './notify';
@@ -17,6 +18,7 @@
   import { setTheme, storedTheme, type ThemeChoice } from './theme';
   import Timeline from './Timeline.svelte';
   import TitleBlock from './TitleBlock.svelte';
+  import Tools from './Tools.svelte';
   import type { ActivityChange, AgentSetting, BoardTask, LiveRun, Notice, NotificationsState, PlaybooksState, RecipeInfo, Run, SandboxState, SchedulesState, UpdateState } from './types';
   import type { View } from './views';
 
@@ -218,6 +220,7 @@
             paused={Boolean(snapshot.dispatch?.paused)}
             landing={snapshot.setup.project.landing}
             live={activity.live}
+            agentSettings={snapshot.setup.agentSettings ?? []}
             onNavigate={navigate}
             onStop={(agentId) => void control('/api/stop-run', { agentId })}
             onChanged={() => void load()}
@@ -228,6 +231,10 @@
           <Runs runs={snapshot.dispatch?.recentRuns ?? []} byRun={activity.byRun} />
         {:else if view === 'schedules' && snapshot.schedules}
           <Schedules schedules={snapshot.schedules} agents={snapshot.agents} onChanged={() => void load()} />
+        {:else if view === 'files'}
+          <Files />
+        {:else if view === 'tools'}
+          <Tools />
         {:else if view === 'setup'}
           <Setup platforms={snapshot.setup.platforms} agentSettings={snapshot.setup.agentSettings ?? []} project={snapshot.setup.project} notifications={snapshot.setup.notifications} update={snapshot.setup.update} version={snapshot.version} playbooks={snapshot.playbooks} recipes={snapshot.setup.recipes} sandbox={snapshot.sandbox} onChanged={() => void load()} />
         {:else}

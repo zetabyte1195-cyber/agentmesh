@@ -2,10 +2,14 @@
 
 What changed in each release, newest first. AgentMesh is young: until 1.0, any release may change how things look or are named, and the notes below say when something you rely on moved.
 
-## Unreleased
+## 0.3.0 (2026-12-20)
 
 ### Added
 
+- **A desktop app for Windows** (`AgentMesh-Setup.exe` on the release). It brings its own Node and AgentMesh. A start window opens a folder (or sets up an empty one), and each project gets its own window, signed in by itself. On closing a window you choose whether AgentMesh keeps running for that project. Not signed yet, so Windows warns before the first start. See [INSTALL.md](INSTALL.md#the-desktop-app-windows).
+- **Files.** A new page that shows the project's files and what each agent has in its own workspace, and opens a file in a code editor. You can edit and save the project's files (an agent's workspace is read-only). Saving never overwrites a file that changed since you opened it, for example because an agent's work landed: the page says so and lets you choose. Large and non-text files are not opened.
+- **Tools.** A new page that lists, for Claude Code, Antigravity and Gemini CLI, the MCP servers, plugins and skills each tool has, read from the tool's own settings: on or off, where each comes from, and what each one runs. It only reads; keys, tokens and other secrets are never shown.
+- **Choose an agent's model on its card** on Home: the model it runs on now, and a list of the models its tool offers (Antigravity's own list for your account), or a name you type.
 - **Watch the work as it happens.** An agent's card on Home, a task on the Board, and each run in **Runs** now show what the agent is doing: the files it reads, edits and writes, the commands it runs, what it says, and the AgentMesh steps it takes. It works for Claude Code and for Antigravity. Only the names of files and commands are kept (up to the last few hundred steps of the last runs, in memory until AgentMesh stops); what a tool returned, and what was written into a file, is never kept.
 - **The files a task changed, live.** On a task's panel: each file added, changed, deleted or renamed, with the lines added and removed, read from git while the agent works.
 - **A new Board.** Every stage as a column (Waiting, Being built, In review, Passed, Needs attention, Merged), a card per task with who has it, which mission it belongs to, what it is blocked by, and what its agent is doing right now. Filter by mission, agent or words, and hide what has merged. A task opens in a panel with what it has to do, the feed, the files and its locks.

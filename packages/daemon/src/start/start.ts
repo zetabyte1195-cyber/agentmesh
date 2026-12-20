@@ -16,7 +16,7 @@ import { IDENTITY_MIGRATION, IdentityService } from '../identity/index.js';
 import type { ProjectConfig } from '../init/index.js';
 import { LeaseArbiter } from '../leases/index.js';
 import { dashboardDist } from '../paths.js';
-import { removeDaemonRecord, writeDaemonRecord } from './runtime.js';
+import { helloProof, isAlive, readDaemonRecord, removeDaemonRecord, writeDaemonRecord } from './runtime.js';
 import { handleMcpHttp } from '../mcp/index.js';
 import { MergeQueue } from '../merge/index.js';
 import { MISSION_MIGRATION, MissionService, TemplateStore } from '../missions/index.js';
@@ -29,7 +29,7 @@ import { UpdateChecker } from '../update/index.js';
 import { ReviewService } from '../review/index.js';
 import { CommitService } from '../work/index.js';
 import { DEFAULT_CLAUDE_ALLOWED_TOOLS, type PlatformRegistry, agentSettingsOf, createRegistry, launcher } from '../platforms/index.js';
-import { DaemonServer } from '../server/index.js';
+import { DaemonServer, HttpError } from '../server/index.js';
 
 export const HUMAN_AGENT_ID = 'human';
 
@@ -225,7 +225,17 @@ export async function startDaemon(options: StartOptions): Promise<RunningDaemon>
   });
   let cliToken: string | null = null;
   if (options.record) {
+    // A daemon that crashed left its record, and its token would stay valid: revoke it before handing out a new one.
+    const left = readDaemonRecord(root, options.runtimeDir);
+    if (left && !isAlive(left.pid)) identity.revokeToken(left.token);
     cliToken = identity.issueToken(HUMAN_AGENT_ID, 'cli');
+    // Lets a client that read the record check it is talking to this daemon before it sends the token (see helloProof).
+    const token = cliToken;
+    server.route('GET', '/api/hello', 'none', ({ url }) => {
+      const nonce = url.searchParams.get('nonce') ?? '';
+      if (!/^[0-9a-f]{32,128}$/.test(nonce)) throw new HttpError(400, 'nonce must be 32 to 128 lowercase hex characters');
+      return { agentmesh: true, proof: helloProof(token, nonce) };
+    });
     writeDaemonRecord({ root, port, pid: process.pid, token: cliToken, startedAt: new Date().toISOString() }, options.runtimeDir);
   }
 

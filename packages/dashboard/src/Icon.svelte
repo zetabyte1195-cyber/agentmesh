@@ -1,5 +1,5 @@
 <script lang="ts" module>
-export type IconName = 'home' | 'missions' | 'board' | 'runs' | 'schedules' | 'setup' | 'plus' | 'sun' | 'moon' | 'auto' | 'pause' | 'play' | 'alert' | 'check' | 'question' | 'stop' | 'plan' | 'clock';
+export type IconName = 'home' | 'missions' | 'board' | 'runs' | 'schedules' | 'setup' | 'plus' | 'sun' | 'moon' | 'auto' | 'pause' | 'play' | 'alert' | 'check' | 'question' | 'stop' | 'plan' | 'clock' | 'tools' | 'files';
 </script>
 
 <script lang="ts">
@@ -24,6 +24,8 @@ export type IconName = 'home' | 'missions' | 'board' | 'runs' | 'schedules' | 's
     stop: 'M6 6h12v12H6z',
     plan: 'M7 3h8l4 4v14H7zM15 3v4h4M10 12h6M10 16h6',
     clock: 'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM12 7v5l3 2',
+    tools: 'M9 3v5M15 3v5M6 8h12v3a6 6 0 0 1-12 0zM12 17v4',
+    files: 'M3 6a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z',
   };
 
   let { name, size = 18, class: className = '' }: { name: IconName; size?: number; class?: string } = $props();

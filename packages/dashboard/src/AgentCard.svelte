@@ -8,9 +8,10 @@ export type AgentInfo = { id: string; name: string; platform: string; status: st
   import ActivityFeed from './ActivityFeed.svelte';
   import { formatUsage, type UsageTotals } from './api';
   import Icon from './Icon.svelte';
-  import type { ActivityEntry } from './types';
+  import ModelPicker from './ModelPicker.svelte';
+  import type { ActivityEntry, AgentSetting } from './types';
 
-  let { agent, used, paused = false, unavailable, activity = [], onStop }: { agent: AgentInfo; used?: UsageTotals | undefined; /** The latest steps of the run that is going (only shown while the agent is working). */ activity?: ActivityEntry[]; paused?: boolean; /** Set while this agent's platform is out of quota or otherwise backed off. */ unavailable?: { until: string; reason: string } | undefined; onStop: (id: string) => void } = $props();
+  let { agent, used, paused = false, unavailable, activity = [], onStop, setting, onChanged = () => {} }: { agent: AgentInfo; /** Its model setting, when the page has it. */ setting?: AgentSetting | undefined; onChanged?: () => void; used?: UsageTotals | undefined; /** The latest steps of the run that is going (only shown while the agent is working). */ activity?: ActivityEntry[]; paused?: boolean; /** Set while this agent's platform is out of quota or otherwise backed off. */ unavailable?: { until: string; reason: string } | undefined; onStop: (id: string) => void } = $props();
 
   const THREAD: Record<string, string> = { CLAUDE_CODE: 'border-l-orange-500 dark:border-l-orange-500', ANTIGRAVITY: 'border-l-violet-500 dark:border-l-violet-500' };
   const DOT: Record<string, string> = { CLAUDE_CODE: 'bg-orange-500', ANTIGRAVITY: 'bg-violet-500' };
@@ -36,6 +37,7 @@ export type AgentInfo = { id: string; name: string; platform: string; status: st
     {#if agent.currentTaskId}<span class="rounded border border-stone-300 px-1.5 font-mono dark:border-stone-700">{agent.currentTaskId}</span>{/if}
     {#if used}<span title="What the agent tool reported. Antigravity reports tokens but no cost.">{formatUsage(used)}</span>{/if}
   </div>
+  {#if setting}<ModelPicker {setting} {onChanged} />{/if}
   {#if activity.length}<div class="mt-3"><ActivityFeed entries={activity} running={true} maxHeight="max-h-32" /></div>{/if}
   {#if going}
     <button class="mt-3 flex items-center gap-1.5 rounded-md border border-red-300 px-2.5 py-1 text-xs text-red-700 hover:bg-red-50 dark:border-red-800 dark:hover:bg-red-950" onclick={() => onStop(agent.id)}><Icon name="stop" size={12} />Stop this run</button>

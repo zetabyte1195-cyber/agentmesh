@@ -14,7 +14,9 @@
     "clean": "tsc -b --clean",
     "test": "tsc -b && vitest run",
     "lint": "eslint .",
-    "check": "npm run lint && npm run check -w @agentmesh/dashboard && npm test"
+    "check": "npm run lint && npm run check -w @agentmesh/dashboard && npm test",
+    "app": "npm run build && electron packages/desktop",
+    "installer": "npm run build && node packages/desktop/scripts/installer.mjs"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",

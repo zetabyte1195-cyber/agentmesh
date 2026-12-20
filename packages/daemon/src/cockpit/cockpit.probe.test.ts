@@ -43,7 +43,7 @@ beforeEach(async () => {
   dir = mkdtempSync(join(tmpdir(), 'agentmesh-cockpit-probe-'));
   const staticDir = join(dir, 'dist');
   mkdirSync(join(staticDir, 'assets'), { recursive: true });
-  writeFileSync(join(staticDir, 'index.html'), '<!doctype html><title>cockpit probe</title>');
+  writeFileSync(join(staticDir, 'index.html'), '<!doctype html><meta name="agentmesh-style-nonce" content="" /><title>cockpit probe</title>');
   writeFileSync(join(staticDir, 'assets', 'bundle.js'), 'console.log("probe")');
   writeFileSync(join(dir, 'sensitive-outside.txt'), 'PRIVATE_DATA_DO_NOT_SERVE');
 
@@ -78,9 +78,10 @@ describe('P3.1 Cockpit Audit Probes', () => {
       const csp = String(res.headers['content-security-policy']);
       expect(csp).toContain("default-src 'self'");
       expect(csp).toContain("script-src 'self'");
-      expect(csp).not.toContain("'unsafe-inline'");
+      // The only 'unsafe-inline' is for style attributes (the code editor places lines with them), never scripts or style elements.
+      expect(csp.replace("; style-src-attr 'unsafe-inline'", '')).not.toContain("'unsafe-inline'");
       expect(csp).not.toContain("'unsafe-eval'");
-      expect(csp).toContain("style-src 'self'");
+      expect(csp).toMatch(/style-src 'self' 'nonce-[A-Za-z0-9+/=]+'; style-src-attr 'unsafe-inline'; img-src/);
       expect(csp).toContain("frame-ancestors 'none'");
       expect(csp).toContain("base-uri 'none'");
       expect(csp).toContain("form-action 'self'");
@@ -90,6 +91,24 @@ describe('P3.1 Cockpit Audit Probes', () => {
       expect(res.headers['referrer-policy']).toBe('no-referrer');
       expect(res.headers['x-content-type-options']).toBe('nosniff');
       expect(res.headers['cache-control']).toBe('no-store');
+    });
+  });
+
+  describe('1b. Style nonce for the code editor', () => {
+    it('gives each page load a fresh nonce, the same in the page and the CSP, and none to other files', async () => {
+      const one = await get('/');
+      const two = await get('/');
+      const nonceOf = (r: { headers: Record<string, unknown>; body: string }) => {
+        const inPage = /<meta name="agentmesh-style-nonce" content="([A-Za-z0-9+/=]{24})" \/>/.exec(r.body)?.[1];
+        const inCsp = /style-src 'self' 'nonce-([A-Za-z0-9+/=]+)';/.exec(String(r.headers['content-security-policy']))?.[1];
+        expect(inPage).toBeTruthy();
+        expect(inCsp).toBe(inPage);
+        return inPage;
+      };
+      expect(nonceOf(one)).not.toBe(nonceOf(two));
+      const asset = await get('/assets/bundle.js');
+      expect(String(asset.headers['content-security-policy'])).not.toContain('nonce-');
+      expect(String(asset.headers['content-security-policy'])).not.toContain("'unsafe-inline'");
     });
   });
 
