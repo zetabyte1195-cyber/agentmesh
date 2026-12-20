@@ -88,6 +88,11 @@ describe('MCP gateway over Streamable HTTP', { timeout: 60_000 }, () => {
       const props = Object.keys((t.inputSchema as { properties?: object }).properties ?? {});
       expect(props.filter((p) => /agentid$/i.test(p) && p !== 'toAgentId'), t.name).toEqual([]);
     }
+    // The schemas the agents see are real (made from the zod schemas), not empty objects.
+    const claim = tools.find((t) => t.name === 'mesh_claim_task')!.inputSchema as { type?: string; properties?: Record<string, { type?: string }>; required?: string[] };
+    expect(claim.type).toBe('object');
+    expect(claim.properties?.taskId?.type).toBe('string');
+    expect(claim.required).toContain('taskId');
     await client.close();
   });
 

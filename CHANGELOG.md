@@ -26,6 +26,10 @@ What changed in each release, newest first. AgentMesh is young: until 1.0, any r
 
 - Setting up a tool's model or options no longer needs the settings file edited by hand.
 
+### Security
+
+- Dependencies updated for published advisories: zod 4 (memory use while validating very large input; AgentMesh already limited a request to 64 KiB), ws, cross-spawn, body-parser, qs, hono and others, and the code editor's HTML sanitizer (DOMPurify 3.5). `npm audit --omit=dev` reports nothing for what AgentMesh runs.
+
 ## 0.2.0 (2026-10-18)
 
 ### Added
